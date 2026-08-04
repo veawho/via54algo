@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  com.via54algo.algo.plist — via54 Algorithm-Driven Multi-Channel Bot
+  Algorithm-driven multi-channel bot (Telegram / Discord / Feishu)
+
+  Place at: ~/Library/LaunchAgents/com.via54algo.algo.plist
+  Install:  launchctl load -w ~/Library/LaunchAgents/com.via54algo.algo.plist
+  Start:    launchctl kickstart -k gui/$(id -u)/com.via54algo.algo
+  Logs:     ~/Library/Logs/via54algo/algo.log + algo.err.log
+
+  Placeholders (replaced by install_macos.sh):
+    __REPO_PATH__   absolute path to via54algo checkout
+    __VENV_PATH__   absolute path to Python venv (e.g. ~/.via54algo/venv)
+    __HOME__        user home directory
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.via54algo.algo</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__VENV_PATH__/bin/python</string>
+        <string>__REPO_PATH__/algorithm/routers/dispatcher.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO_PATH__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__VENV_PATH__/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>VIA54_PROJECT_ROOT</key>
+        <string>__REPO_PATH__</string>
+        <key>VIA54_DATA_DIR</key>
+        <string>__HOME__/Library/Application Support/via54algo/data</string>
+        <key>VIA54_LOGS_DIR</key>
+        <string>__HOME__/Library/Logs/via54algo</string>
+        <key>VIA54_HERMES_HOME</key>
+        <string>__HOME__/Library/Application Support/Hermes</string>
+        <key>REDIS_URL</key>
+        <string>redis://localhost:6379/0</string>
+        <key>PYTHONPATH</key>
+        <string>__REPO_PATH__</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+        <key>Crashed</key>
+        <true/>
+    </dict>
+
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/via54algo/algo.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/via54algo/algo.err.log</string>
+
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>8192</integer>
+    </dict>
+
+    <key>ProcessType</key>
+    <string>Interactive</string>
+</dict>
+</plist>

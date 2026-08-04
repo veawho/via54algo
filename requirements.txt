@@ -1,0 +1,38 @@
+# ─────────────────────────────────────────────────────────────────────────
+# via54algo — Python dependencies
+#
+# Pin versions loosely: prefer upper bounds so major-version breakage triggers
+# upstream review.  Pinned-to-floor only when there's a known incompatibility.
+# ─────────────────────────────────────────────────────────────────────────
+
+# Telegram / Discord / Feishu channel adapters
+python-telegram-bot>=20.7,<22
+discord.py>=2.3,<3
+aiohttp>=3.9,<4
+
+# Storage / cache
+redis>=5.0,<6
+lancedb>=0.4,<1
+pyarrow>=14.0
+
+# Embedding / ML (Layer 2 learnable router)
+flagembedding>=1.4
+numpy>=1.26,<3
+scikit-learn>=1.4,<2
+
+# Prometheus / metrics
+prometheus-client>=0.20
+
+# LLM clients
+httpx>=0.27
+openai>=1.30
+
+# Optional
+fastapi>=0.110
+uvicorn>=0.27
+pydantic>=2
+python-dotenv>=1
+
+# Testing
+pytest>=8
+pytest-asyncio>=0.23

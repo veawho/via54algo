@@ -1,0 +1,73 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.egg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Logs & runtime state
+*.log
+logs/
+*.pid
+*.sock
+
+# Local secrets / env
+.env
+.env.*
+!.env.example
+
+# Bot runtime state (DBs, caches)
+*.db
+*.db-shm
+*.db-wal
+algorithm_bot.db
+context_memory.db
+kanban.db
+state.db
+
+# Trace / cache JSONL
+*.jsonl
+.cache/
+hf_cache/
+
+# LanceDB local vectors
+lancedb/
+
+# Model weights & checkpoints
+checkpoints/
+*.safetensors
+*.bin
+*.pt
+
+# Audio / image / video artifacts produced at runtime
+audio/
+img/
+image_cache/
+audio_cache/
+
+# OS
+Thumbs.db
+
+# Backup / migration artifacts
+*.bak
+*.bak.*
+*.last-good
+*_last.json
+*_last.md
+okf-migration-backup/
+backups/

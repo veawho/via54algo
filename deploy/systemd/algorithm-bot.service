@@ -1,0 +1,28 @@
+[Unit]
+# Algorithm-Driven Multi-Channel Bot — Telegram/Feishu/Discord
+# 算法驱动多通道 Bot (Telegram / 飞书 / Discord) / 主 dispatcher 入口
+Description=via54 Algorithm-Driven Multi-Channel Bot (Telegram/Feishu/Discord)
+After=network-online.target redis-server.service
+Wants=network-online.target redis-server.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/root
+Environment="PATH=/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="HERMES_HOME=/root/.hermes"
+Environment="REDIS_URL=redis://localhost:6379/0"
+
+# 算法主入口: dispatcher.py (启动 Telegram / Feishu / Discord 三个 loop)
+ExecStart=/usr/local/lib/hermes-agent/venv/bin/python /root/dispatcher.py
+Restart=on-failure
+RestartSec=10s
+StandardOutput=journal
+StandardError=journal
+
+# 资源上限 (4G 内存 / 500 tasks, 与 v1.0 相同)
+MemoryMax=4G
+TasksMax=500
+
+[Install]
+WantedBy=default.target

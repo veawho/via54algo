@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# via54algo — single entrypoint for all algo CLI tasks.
+#
+# 三平台包装:
+#   Linux / macOS: 直接调用此 bash 脚本 (此文件)
+#   Windows: PowerShell 包装 (ops/scripts/via54algo.ps1)
+#
+# Subcommands:
+#   llm {list,use,test,health,add,chain,registry,docs}   LLM provider 配置
+#   doctor                                              系统健康检查
+#   version                                             打印版本
+#   restart                                             提示人工重启 (本脚本不允许自行重启宿主)
+#   logs                                                tail 最近 N 行日志
+#
+# 用法:
+#   via54algo llm list
+#   via54algo llm use openai gpt-5 --force
+#   via54algo llm test sensenova
+#   via54algo llm add openai          # 交互
+#   via54algo llm add openai --key=sk-xxx
+#   via54algo doctor
+#
+set -euo pipefail
+
+# ---------- locate repo ----------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PY_BIN="${PY_BIN:-python3}"
+
+# ---------- help ----------
+usage() {
+    cat <<EOF
+via54algo — single entrypoint
+
+USAGE:
+    via54algo <command> [args]
+
+COMMANDS:
+    llm       LLM provider 配置 (list/use/test/health/add/chain/registry/docs)
+    doctor    系统健康检查
+    version   打印版本
+    restart   提示人工重启 (本脚本不允许自行重启宿主)
+    logs      tail 最近日志
+    help      打印此帮助
+
+EXAMPLES:
+    via54algo llm list
+    via54algo llm use openai gpt-5
+    via54algo llm test sensenova
+    via54algo llm add openai --key=sk-xxx
+
+更多信息:
+    docs/llm/llm-configuration.md (中文)
+    docs/llm/llm-configuration.en.md (English)
+EOF
+}
+
+cmd_restart() {
+    cat <<EOF
+⚠ 本脚本不允许自行重启宿主服务 algorithm-telegram-bot.
+
+请人工执行:
+    sudo systemctl restart algorithm-telegram-bot
+
+(Linux 服务管理规范: 任何配置变更 (default provider / .env / yaml) 都需要重启.
+ 算法子进程是常驻的, yaml/env 改了不会热加载.)
+EOF
+}
+
+cmd_logs() {
+    local n="${1:-50}"
+    local log="${LOG_DIR:-/var/log/algorithm-telegram-bot}"
+    if [[ -d "$log" ]]; then
+        ls -lt "$log"/*.log 2>/dev/null | head -5
+        echo "---"
+        tail -n "$n" "$log"/*.log 2>/dev/null | tail -n "$n"
+    else
+        echo "log dir not found: $log"
+        echo "set LOG_DIR=/path/to/logs"
+        return 1
+    fi
+}
+
+# ---------- dispatch ----------
+SUBCMD="${1:-help}"
+shift || true
+
+case "$SUBCMD" in
+    help|-h|--help)
+        usage
+        ;;
+    version)
+        "$PY_BIN" -m algorithm.cli version
+        ;;
+    doctor)
+        "$PY_BIN" -m algorithm.cli doctor
+        ;;
+    llm)
+        "$PY_BIN" -m algorithm.cli llm "$@"
+        ;;
+    restart)
+        cmd_restart
+        ;;
+    logs)
+        cmd_logs "${1:-50}"
+        ;;
+    *)
+        echo "unknown command: $SUBCMD" >&2
+        echo "run: via54algo help" >&2
+        exit 1
+        ;;
+esac

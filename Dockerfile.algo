@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1.6
+# ─────────────────────────────────────────────────────────────────────────
+# via54 algo — algorithm container
+#
+# Build:  docker build -f Dockerfile.algo -t via54algo:latest .
+# Run:    docker run --rm -it --env-file .env \
+#             -v $(pwd)/data:/app/data \
+#             -v $(pwd)/lancedb:/app/lancedb \
+#             -p 4400:4400 \
+#             via54algo:latest
+# ─────────────────────────────────────────────────────────────────────────
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HERMES_HOME=/root/.hermes
+
+# Build essentials (only for lancedb / pyarrow wheels)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        git \
+        curl \
+        redis-server \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN pip install -r requirements.txt
+
+COPY algorithm/   /app/algorithm/
+COPY ops/         /app/ops/
+COPY deploy/env/  /app/deploy/env/
+
+# 让 dispatcher.py 的 sys.path.insert(0, "/root") 找不到也能 fallback
+ENV PYTHONPATH=/app
+
+EXPOSE 4400
+
+# 健康检查 (可选)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD redis-cli ping > /dev/null || exit 1
+
+CMD ["python", "/app/algorithm/routers/dispatcher.py"]

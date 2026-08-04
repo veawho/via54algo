@@ -1,0 +1,337 @@
+# =============================================================================
+# via54algo LLM Provider Registry
+# =============================================================================
+# 本文件是算法单一事实来源 (Single Source of Truth) for LLM provider metadata.
+# 它是从 ~/.hermes/.env 的 30+ provider 模板 + ~/.hermes/config.yaml 的
+# model.default/provider 抽出来的统一清单, 适配 via54algo 的 Python 进程模型.
+#
+# Schema 设计原则 (2026-08-04):
+#   1. fallback_chain 是**铁律**: yaml 只是描述, 不是 source of truth. 真正决定
+#      谁先谁后是 pi_pool.DEFAULT_FALLBACK_CHAIN (生产安全契约, 不可改).
+#      本文件里 *fallback_chain* 段仅供 CLI 显示/参考, 不可被编辑触发热切换.
+#   2. 任何 provider 都可以在这里注册 (add a new entry) 但**是否启用**由
+#      .env 里对应的 *_API_KEY 是否设置 + registry.enabled 决定.
+#   3. providers[*].env_api_key / env_base_url 是从 hermes .env schema 同步来的,
+#      改这里时务必同步更新 .env.example (反之亦然).
+#   4. models[*].id 必须严格等于 pi CLI 接受的 model id (e.g. "MiniMax-M3").
+#      如果是 catalog id (e.g. "accounts/fireworks/models/kimi-k2p6"), 标
+#      catalog_id: true 并配 prefix.
+#   5. 通过 `via54algo llm add <name>` 不会写本 yaml — 它只更新 .env (实际生效
+#      凭证) + ~/.pi/agent/settings.json (pi provider 注册). 本 yaml 是 metadata.
+#
+# 维护: 本文件与 algorithm/workers/provider_adapter.py 同步更新.
+# =============================================================================
+
+version: "1.0.0"
+schema: "via54algo.llm_providers/v1"
+
+# ---------------------------------------------------------------------------
+# Default model (单一入口; 通过 CLI `via54algo llm use` 切换会改这里)
+# ---------------------------------------------------------------------------
+default:
+  provider: minimax-cn
+  model: MiniMax-M3
+
+# ---------------------------------------------------------------------------
+# Fallback chain (deterministic; 实际执行链见 pi_pool.DEFAULT_FALLBACK_CHAIN)
+#
+# 这里只是声明, 用于 `via54algo llm chain` 显示给用户看. 真正写入生产的是
+# pi_pool.DEFAULT_FALLBACK_CHAIN. 不要在这里加额外 provider 来"扩链" ——
+# 扩链需要改 pi_pool.py 并通过 review.
+# ---------------------------------------------------------------------------
+fallback_chain:
+  - slot: primary
+    provider: minimax-cn
+    model: MiniMax-M3
+    rationale: "主链, MiniMax-M3 (default, 配额计划)"
+  - slot: fallback1
+    provider: sensenova
+    model: deepseek-v4-flash
+    rationale: "降级 1, 商汤网关 OpenAI-兼容 (实测可用, 429 友好)"
+  - slot: fallback2
+    provider: deepseek
+    model: deepseek-v4-flash
+    rationale: "降级 2, 官方 DeepSeek (last resort)"
+
+# ---------------------------------------------------------------------------
+# Provider registry
+#
+# 已部署的凭证 (从 ~/.hermes/.env 同步): minimax-cn / sensenova / deepseek.
+# 其他 provider 模板 (fireworks/openrouter/novita/google/ollama/glm/kimi/
+# arcee/zai/moonshot/anthropic/openai) 全部列出来, 配 *_API_KEY 后即生效.
+# ---------------------------------------------------------------------------
+providers:
+
+  # ============== PRIMARY ==============
+  - name: minimax-cn
+    display_name: "MiniMax-CN (Anthropic-compatible)"
+    type: anthropic_compat
+    base_url_env: MINIMAX_CN_BASE_URL
+    base_url_default: "https://api.minimaxi.com/anthropic"
+    api_key_env: MINIMAX_CN_API_KEY
+    api_key_help: "在 https://api.minimaxi.com 注册并生成"
+    enabled: true
+    priority: 10                  # ← 主链 (lower = higher)
+    region: cn
+    family: minimax
+    notes: |
+      主 provider. PI_MODEL=MiniMax-M3 (pi 自用). 通过 Anthropic 兼容
+      端点调用, OpenAI SDK 不通用, 必须用 anthropic-sdk 或 pi 透传.
+    models:
+      - id: MiniMax-M3
+        label: "MiniMax-M3 (current default)"
+        is_default: true
+      - id: MiniMax-Text-01
+        label: "MiniMax-Text-01 (legacy)"
+        deprecated: true
+
+  - name: sensenova
+    display_name: "SenseNova (商汤日日新, OpenAI-compatible)"
+    type: openai_compat
+    base_url_env: SENSENOVA_BASE_URL
+    base_url_default: "https://api.sensenova.cn/v1"
+    api_key_env: SENSENOVA_API_KEY
+    api_key_help: "在 https://platform.sensenova.cn 申请"
+    enabled: true
+    priority: 20                  # ← fallback 1
+    region: cn
+    family: openai_compat
+    notes: |
+      OpenAI-兼容, 实测可用. 跑 deepseek-v4-flash 做兜底.
+      偶尔 429 (单 IP 多账号共享), 但降级很快.
+    models:
+      - id: deepseek-v4-flash
+        label: "deepseek-v4-flash (实测稳定)"
+        is_default: true
+
+  - name: deepseek
+    display_name: "DeepSeek (官方, OpenAI-compatible)"
+    type: openai_compat
+    base_url_env: DEEPSEEK_BASE_URL
+    base_url_default: "https://api.deepseek.com/v1"
+    api_key_env: DEEPSEEK_API_KEY
+    api_key_help: "在 https://platform.deepseek.com 申请"
+    enabled: true
+    priority: 30                  # ← fallback 2
+    region: global
+    family: openai_compat
+    notes: "last resort, 官方 DeepSeek API."
+    models:
+      - id: deepseek-v4-flash
+        label: "deepseek-v4-flash"
+        is_default: true
+
+  # ============== OPENAI / ANTHROPIC ==============
+  - name: openai
+    display_name: "OpenAI (官方)"
+    type: openai_compat
+    base_url_env: OPENAI_BASE_URL
+    base_url_default: "https://api.openai.com/v1"
+    api_key_env: OPENAI_API_KEY
+    api_key_help: "https://platform.openai.com/api-keys"
+    enabled: false
+    priority: 100
+    region: global
+    family: openai_compat
+    models:
+      - id: gpt-5
+        label: "GPT-5"
+      - id: gpt-5-mini
+        label: "GPT-5 mini"
+      - id: gpt-4o
+        label: "GPT-4o"
+      - id: o4-mini
+        label: "o4-mini (reasoning)"
+
+  - name: anthropic
+    display_name: "Anthropic Claude"
+    type: anthropic_native
+    base_url_env: ANTHROPIC_BASE_URL
+    base_url_default: "https://api.anthropic.com"
+    api_key_env: ANTHROPIC_API_KEY
+    api_key_help: "https://console.anthropic.com/settings/keys"
+    enabled: false
+    priority: 100
+    region: global
+    family: anthropic
+    models:
+      - id: claude-sonnet-4.5
+        label: "Claude Sonnet 4.5"
+      - id: claude-opus-4.1
+        label: "Claude Opus 4.1"
+      - id: claude-haiku-4.5
+        label: "Claude Haiku 4.5"
+
+  # ============== AGGREGATORS ==============
+  - name: openrouter
+    display_name: "OpenRouter (multi-model aggregator)"
+    type: openai_compat
+    base_url_env: OPENROUTER_BASE_URL
+    base_url_default: "https://openrouter.ai/api/v1"
+    api_key_env: OPENROUTER_API_KEY
+    api_key_help: "https://openrouter.ai/settings/keys (一个 key 路由全部模型)"
+    enabled: false
+    priority: 100
+    region: global
+    family: aggregator
+    notes: |
+      一个 key 访问所有模型, 包括 Claude/GPT/Gemini/DeepSeek/Kimi.
+      model id 用 'provider/model' 格式 (e.g. anthropic/claude-sonnet-4.5).
+    models:
+      - id: anthropic/claude-sonnet-4.5
+        catalog_id: true
+        label: "Claude Sonnet 4.5"
+      - id: openai/gpt-5
+        catalog_id: true
+        label: "GPT-5"
+
+  - name: fireworks
+    display_name: "Fireworks AI (catalog ID 路由)"
+    type: openai_compat
+    base_url_env: FIREWORKS_BASE_URL
+    base_url_default: "https://api.fireworks.ai/inference/v1"
+    api_key_env: FIREWORKS_API_KEY
+    api_key_help: "https://fireworks.ai/api-keys"
+    enabled: false
+    priority: 100
+    region: global
+    family: openai_compat
+    notes: "模型通过 catalog id 寻址, e.g. accounts/fireworks/models/kimi-k2p6"
+    models:
+      - id: accounts/fireworks/models/kimi-k2p6
+        catalog_id: true
+        label: "Kimi K2.6 (Fireworks)"
+
+  - name: novita
+    display_name: "Novita AI (90+ models)"
+    type: openai_compat
+    base_url_env: NOVITA_BASE_URL
+    base_url_default: "https://api.novita.ai/openai/v1"
+    api_key_env: NOVITA_API_KEY
+    api_key_help: "https://novita.ai/settings"
+    enabled: false
+    priority: 100
+    region: global
+    family: aggregator
+
+  # ============== CN VENDORS ==============
+  - name: glm
+    display_name: "z.ai / 智谱 GLM"
+    type: openai_compat
+    base_url_env: GLM_BASE_URL
+    base_url_default: "https://api.z.ai/api/paas/v4"
+    api_key_env: GLM_API_KEY
+    api_key_help: "https://z.ai 或 https://open.bigmodel.cn"
+    enabled: false
+    priority: 100
+    region: cn
+    family: openai_compat
+    models:
+      - id: glm-4.6
+        label: "GLM-4.6"
+      - id: glm-4-plus
+        label: "GLM-4-Plus"
+
+  - name: kimi
+    display_name: "Kimi / Moonshot (月之暗面)"
+    type: openai_compat
+    base_url_env: KIMI_BASE_URL
+    base_url_default: "https://api.kimi.com/coding/v1"
+    api_key_env: KIMI_API_KEY
+    api_key_help: "https://kimi.com (sk-kimi- 前缀); legacy: platform.moonshot.ai"
+    enabled: false
+    priority: 100
+    region: cn
+    family: openai_compat
+    notes: |
+      Moonshot 中国用户用 KIMI_CN_API_KEY + KIMI_BASE_URL=https://api.moonshot.cn/v1
+      Legacy 用户 (sk- 前缀, platform.moonshot.ai) 改 base_url.
+    models:
+      - id: kimi-k2.5
+        label: "Kimi K2.5"
+
+  - name: moonshot-cn
+    display_name: "Moonshot China (legacy)"
+    type: openai_compat
+    base_url_env: KIMI_BASE_URL
+    base_url_default: "https://api.moonshot.cn/v1"
+    api_key_env: KIMI_CN_API_KEY
+    api_key_help: "https://platform.moonshot.cn"
+    enabled: false
+    priority: 100
+    region: cn
+    family: openai_compat
+
+  - name: sensenova-cn
+    display_name: "商汤日日新 CN (alias)"
+    type: openai_compat
+    base_url_env: SENSENOVA_BASE_URL
+    base_url_default: "https://api.sensenova.cn/v1"
+    api_key_env: SENSENOVA_API_KEY
+    api_key_help: "同 sensenova, alias 用于明确表示 CN 部署"
+    enabled: false
+    priority: 100
+    region: cn
+    family: openai_compat
+
+  # ============== GOOGLE / GEMINI ==============
+  - name: google
+    display_name: "Google AI Studio / Gemini"
+    type: openai_compat
+    base_url_env: GEMINI_BASE_URL
+    base_url_default: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key_env: GOOGLE_API_KEY
+    api_key_alt_env: GEMINI_API_KEY     # alias
+    api_key_help: "https://aistudio.google.com/apikey"
+    enabled: false
+    priority: 100
+    region: global
+    family: openai_compat
+    models:
+      - id: gemini-2.5-pro
+        label: "Gemini 2.5 Pro"
+      - id: gemini-2.5-flash
+        label: "Gemini 2.5 Flash"
+
+  # ============== LOCAL ==============
+  - name: ollama
+    display_name: "Ollama (本地)"
+    type: openai_compat
+    base_url_env: OLLAMA_BASE_URL
+    base_url_default: "http://127.0.0.1:11434/v1"
+    api_key_env: OLLAMA_API_KEY          # 本地随便填, 任意非空字符串即可
+    api_key_help: "本地不需要真 key, 任意字符串 (e.g. ollama)"
+    enabled: false
+    priority: 100
+    region: local
+    family: openai_compat
+    notes: |
+      本地 ollama serve 默认端口 11434. 推荐模型: qwen2.5:7b / llama3.1:8b.
+      pi CLI 通过 'ollama/...' 寻址.
+    models:
+      - id: qwen2.5:7b
+        label: "Qwen 2.5 7B (本地)"
+
+  - name: ollama-cloud
+    display_name: "Ollama Cloud (官方云)"
+    type: openai_compat
+    base_url_env: OLLAMA_BASE_URL
+    base_url_default: "https://ollama.com/v1"
+    api_key_env: OLLAMA_API_KEY
+    api_key_help: "https://ollama.com/settings/keys"
+    enabled: false
+    priority: 100
+    region: global
+    family: openai_compat
+
+  # ============== MISC ==============
+  - name: arcee
+    display_name: "Arcee AI"
+    type: openai_compat
+    base_url_env: ARCEE_BASE_URL
+    base_url_default: "https://api.arcee.ai/v1"
+    api_key_env: ARCEE_API_KEY
+    enabled: false
+    priority: 100
+    region: global
+    family: openai_compat

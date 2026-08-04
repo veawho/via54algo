@@ -1,0 +1,22 @@
+[Unit]
+# Optional: OpenClaw gateway integration
+# 可选: OpenClaw gateway 集成
+# OpenClaw 自身拥有独立的 docker-compose 与启动脚本, 这里只是占位
+Description=via54 -> OpenClaw gateway (optional launcher)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=forking
+WorkingDirectory=/root
+EnvironmentFile=-/etc/openclaw.env
+ExecStart=/usr/local/bin/openclaw-gateway.sh start
+ExecStop=/usr/local/bin/openclaw-gateway.sh stop
+ExecReload=/usr/local/bin/openclaw-gateway.sh restart
+PIDFile=/var/run/openclaw-gateway.pid
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

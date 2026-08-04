@@ -1,0 +1,25 @@
+[Unit]
+# Algorithm Bot — Sidecar Watchdog
+# 算法 Bot — 独立侧车 watchdog (不影响 algorithm-telegram-bot 状态)
+#
+# 每 30s 检查主进程是否存活 + 60s 内是否在用 CPU
+# 连续 2 次判定失活则通过 Telegram Bot API 给你发告警
+# 不需要 bot 在线就能发 — 用 Bot API 直发
+Description=via54 Algorithm Bot Sidecar Watchdog
+After=algorithm-telegram-bot.service
+Wants=algorithm-telegram-bot.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/algorithm-bot-watchdog.env
+Environment="ENV_FILE=/etc/algorithm-bot-watchdog.env"
+Environment="PID_FILE=/run/algorithm-bot-watchdog.state"
+Environment="MAIN_PID_FILE=/run/algorithm-telegram-bot.pid"
+ExecStart=/usr/local/bin/bot_watchdog.sh
+Restart=on-failure
+RestartSec=30s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

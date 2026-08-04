@@ -1,0 +1,84 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# via54algo — docker-compose (cross-platform, one-click launch)
+#
+# Works on Linux, macOS (Docker Desktop), Windows (Docker Desktop / WSL2).
+# Inside the container is always Linux — host paths are bind-mounted.
+#
+# Usage:
+#   docker compose up -d                # start everything
+#   docker compose logs -f algo         # tail algo logs
+#   docker compose down                 # stop (volumes kept)
+#   docker compose down -v              # stop + remove volumes
+#
+# HERMES_HOME defaults (override via .env or shell):
+#   Linux host     → /root/.hermes   (matches install.sh systemd unit)
+#   macOS host     → $HOME/Library/Application Support/Hermes
+#   Windows host   → %USERPROFILE%\AppData\Local\Hermes
+#
+# If you have Hermes installed elsewhere, just set HERMES_HOME in .env.
+# ─────────────────────────────────────────────────────────────────────────────
+name: via54algo
+
+services:
+  redis:
+    image: redis:8.0-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  algo:
+    build:
+      context: .
+      dockerfile: Dockerfile.algo
+    image: via54algo:latest
+    container_name: algorithm-telegram-bot
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      # Default HERMES_HOME for Linux host. Override in .env for macOS/Windows:
+      #   HERMES_HOME=/Users/you/Library/Application Support/Hermes
+      #   HERMES_HOME=C:\Users\you\AppData\Local\Hermes  (or /c/Users/...)
+      HERMES_HOME: ${HERMES_HOME:-/root/.hermes}
+      # Cross-platform project paths (read by platform_paths.py inside container)
+      VIA54_PROJECT_ROOT: /app
+      VIA54_DATA_DIR: /app/data
+      VIA54_LOGS_DIR: /app/logs
+      PYTHONPATH: /app
+    ports:
+      - "4400:4400"     # Pi RPC
+      - "9090:9090"     # Prometheus metrics (optional)
+    volumes:
+      # 接入主机的 hermes 配置 (vendor 外部依赖)
+      # On Windows + Docker Desktop, /root/.hermes doesn't exist on host —
+      # edit this in your .env override file:
+      #   - ${HERMES_HOME}:/hermes:ro
+      - ${HERMES_HOME:-/root/.hermes}:/hermes:ro
+      # 数据持久化
+      - ./data:/app/data
+      - ./lancedb:/app/lancedb
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import os,sys; sys.exit(0 if os.environ.get(\"TELEGRAM_BOT_TOKEN\") else 1)'"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ─── (optional) OpenClaw gateway ────────────────────────────────────────
+  # OpenClaw 容器有自己的 docker-compose. 启用:
+  #   docker compose -f deploy/docker/openclaw-compose.yml up -d
+
+volumes:
+  redis_data:
