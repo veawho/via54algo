@@ -65,6 +65,11 @@ class AgentState:
     # via state.current_step. Empty list = "no planning needed" (trivial).
     plan_steps: List[str] = field(default_factory=list)
     current_step: int = 0
+    # G9: True when every plan step has been verified successfully and the
+    # loop terminated cleanly (as opposed to stopping early via kind="final"
+    # or giving up on an exhausted step). Callers can use this to distinguish
+    # "whole plan done" from "loop stopped for another reason".
+    plan_complete: bool = False
     # verify_passed: outcome of verify() after the most recent observation.
     # None = not yet evaluated; True/False = explicit result.
     verify_passed: Optional[bool] = None
@@ -887,6 +892,36 @@ class AgentLoop:
                 state.done = True
                 break
 
+            # ── G9: deferred plan (intent-dependent planners) ──
+            # default_plan() needs state.intent, but classify() — which sets
+            # intent — runs inside decide() on turn 1, AFTER the pre-loop plan
+            # phase already ran with intent=None and returned []. So plans that
+            # depend on intent were silently never created in production. Re-
+            # run plan() now that intent is known, only when the first call
+            # produced nothing (custom planners that return steps immediately
+            # are untouched — they already ran in the pre-loop phase).
+            if (
+                self.plan is not None
+                and not state.plan_steps
+                and state.intent
+            ):
+                try:
+                    state.plan_steps = list(self.plan(state) or [])
+                except Exception as e:
+                    log.warning("plan() re-run raised (ignored): %s", e)
+                    state.plan_steps = []
+                if state.plan_steps:
+                    self._emit("plan", {
+                        "turn": state.turn,
+                        "intent": state.intent,
+                        "steps": state.plan_steps,
+                        "step_count": len(state.plan_steps),
+                    })
+                    log.info(
+                        "G9 deferred plan created after classify: %d steps (intent=%s)",
+                        len(state.plan_steps), state.intent,
+                    )
+
             # ACT — execute the action (classify / pipeline / fallback / final)
             try:
                 obs = self.act(action, state)
@@ -954,10 +989,18 @@ class AgentLoop:
                     pass
                 # If we have a plan AND we've exhausted attempts, surface the
                 # failure so the loop terminates with a real error rather
-                # than silently looping on a broken sub-task.
+                # than silently looping on a broken sub-task. G9: name the
+                # failed step so the error is actionable.
                 if state.plan_steps and state.attempt > self.max_attempts:
+                    _fail_step_desc = "?"
+                    if 0 <= state.current_step < len(state.plan_steps):
+                        _fail_step_desc = (
+                            f"{state.current_step + 1}/{len(state.plan_steps)}"
+                            f" ({str(state.plan_steps[state.current_step])[:60]})"
+                        )
                     state.error = (
-                        f"plan-execute failed after {state.attempt} attempts; "
+                        f"plan-execute failed after {state.attempt} attempts "
+                        f"on step {_fail_step_desc}; "
                         f"last verify=False (last error: {obs.error or 'unknown'})"
                     )
                     state.done = True
@@ -974,10 +1017,52 @@ class AgentLoop:
                 except Exception:
                     pass
 
+            # ── G9: SEQUENTIAL PLAN EXECUTION ──
+            # Advance current_step when a step verifies successfully. This is
+            # the missing half of G1's plan-execute discipline: without it,
+            # plan_steps were advisory only and the decider re-read step 0 on
+            # every turn until max_turns forced a stop with an error. Now each
+            # verified step advances the cursor, and the last step terminates
+            # the loop cleanly with state.plan_complete=True (no error, no
+            # max_turns). attempt resets per step so max_attempts is a per-
+            # sub-task retry budget, not a whole-plan budget.
+            #
+            # Guarded by ``self.verify is not None``: callers who wire plan()
+            # WITHOUT verify() keep the pre-G9 advisory behaviour (plan_steps
+            # are annotations; the loop control flow is unchanged).
+            if (
+                self.verify is not None
+                and verify_passed is True
+                and state.plan_steps
+            ):
+                _done_idx = state.current_step
+                _done_step = state.plan_steps[_done_idx] \
+                    if 0 <= _done_idx < len(state.plan_steps) else None
+                state.current_step = _done_idx + 1
+                state.attempt = 0  # fresh retry budget for the next sub-goal
+                self._emit("plan_step_done", {
+                    "turn": state.turn,
+                    "step_index": _done_idx,
+                    "step": _done_step,
+                    "remaining": max(0, len(state.plan_steps) - state.current_step),
+                })
+                if state.current_step >= len(state.plan_steps):
+                    state.plan_complete = True
+                    self._emit("plan_complete", {
+                        "turn": state.turn,
+                        "step_count": len(state.plan_steps),
+                    })
+                    state.done = True
+                    log.info(
+                        "G9 plan-complete: %d/%d steps verified in %d turns",
+                        len(state.plan_steps), len(state.plan_steps), state.turn,
+                    )
+
             # Termination: the action itself signals "this is the final step".
             # A successful observation does NOT terminate the loop — it just
             # means this turn produced output. The decider decides when we're
-            # done by returning an action with kind="final".
+            # done by returning an action with kind="final". (G9 adds a second
+            # termination source above: all plan steps verified.)
             if action.kind == "final":
                 state.done = True
             # Phase 3 — best-effort checkpoint (never blocks the loop).
@@ -1195,12 +1280,18 @@ def build_default_loop(
         # Append a compact history entry; in real life this would also call
         # context_memory.record_event() and metrics.*. Kept minimal here so
         # the skeleton has zero hidden side-effects.
+        # G9: also store ``result`` + ``metadata``. The production factory
+        # (agent_loop_factory.run_via_loop) extracts the final answer from
+        # history[-1]["result"]; without it, the AgentLoop path silently
+        # returned no text and every message fell back to the legacy flow.
         state.history.append({
             "turn": state.turn,
             "intent": state.intent,
             "kind": obs.kind,
             "elapsed": obs.elapsed,
             "error": obs.error,
+            "result": obs.result,
+            "metadata": dict(obs.metadata) if obs.metadata else {},
         })
 
         # 铁律规则：observe 阶段检测到错误时，自动触发根因分析

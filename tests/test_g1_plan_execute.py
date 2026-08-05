@@ -190,9 +190,16 @@ def test_loop_runs_plan_then_verify_then_reflect():
     # Final state: reflection populated, attempt > 0, plan_steps recorded.
     assert s.plan_steps and len(s.plan_steps) == 3, f"plan_steps should be 3, got {s.plan_steps}"
     assert s.reflection and "retry" in s.reflection, f"reflection should be set, got {s.reflection}"
-    assert s.attempt >= 1, f"attempt should be bumped by reflect, got {s.attempt}"
     assert s.verify_passed is True, f"final verify should pass, got {s.verify_passed}"
-    print(f"{PASS} state: plan_steps={len(s.plan_steps)} reflection={s.reflection[:30]!r} attempt={s.attempt}")
+    # G9: the verified step advances the cursor (0 → 1). attempt is a per-
+    # step retry budget and resets on step advancement, so it is 0 here even
+    # though turn 1 failed once — the failure budget applies to the *current*
+    # sub-goal, not the whole run. The decider stopped early (kind="final")
+    # so plan_complete stays False.
+    assert s.current_step == 1, f"G9: step 0 verified → current_step should be 1, got {s.current_step}"
+    assert s.attempt == 0, f"G9: attempt resets on step advance, got {s.attempt}"
+    assert s.plan_complete is False, "G9: early final stop → plan_complete must stay False"
+    print(f"{PASS} state: plan_steps={len(s.plan_steps)} reflection={s.reflection[:30]!r} step={s.current_step} attempt={s.attempt}")
 
 
 # ---------------------------------------------------------------------------
