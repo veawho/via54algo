@@ -8,6 +8,7 @@ Tracks:
   - Pi worker pool (active, total spawned, cache hits)
   - Channel adapters (messages received, sent)
   - Hermes fallback (count, duration)
+  - AgentLoop (G7): runs, fallbacks, retries, reflections, latencies
 """
 import os
 import time
@@ -228,6 +229,60 @@ HERMES_FALLBACK_TOKENS = Counter(
 )
 
 
+# === AgentLoop metrics (G7 — production observability) ===
+# 这些指标让运维在 Prometheus / Grafana 上能直接回答:
+#   - AgentLoop 一共跑了几次? (mode, success/clarify/fallback 分布)
+#   - AgentLoop 端到端 latency 多少? (p50/p95/p99)
+#   - fallback 到 legacy 的频率? (按 reason 拆: build_failed / import_failed
+#     / run_failed / clarify / no_text / error)
+#   - G5 retry 触发频次? (transient / exhausted / success)
+#   - G1 reflection 触发频次? (recover / give_up)
+#
+# 设计取舍 (2026-08-05):
+#   * 本地 Counter/Histogram 即可 — agent_loop_factory 是同步调用且与
+#     telegram_adapter 同进程; 不需要 _xproc_inc 跨进程.
+#   * latency 用 Histogram 而不是 Summary (Prometheus 默认 5min/15min
+#     resample, 对 5-turn loop 太粗).
+#   * mode label 只有 3 个值 (legacy / plan / plan-full) — cardinality 极低.
+
+AGENT_LOOP_RUNS = Counter(
+    "agent_loop_runs_total",
+    "Total AgentLoop invocations",
+    ["mode", "result"],  # result: success | clarify | fallback_no_text | fallback_error
+)
+
+AGENT_LOOP_LATENCY = Histogram(
+    "agent_loop_latency_seconds",
+    "AgentLoop end-to-end latency (build + run + unwrap)",
+    ["mode"],
+    buckets=[0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0],
+)
+
+AGENT_LOOP_FALLBACKS = Counter(
+    "agent_loop_fallbacks_total",
+    "AgentLoop→legacy fallback events (i.e. AgentLoop returned unusable result)",
+    ["reason"],  # build_failed | import_failed | run_failed | clarify | no_text | error
+)
+
+AGENT_LOOP_RETRIES = Counter(
+    "agent_loop_retries_total",
+    "G5 retry layer activity inside AgentLoop.act()",
+    ["outcome"],  # triggered_transient | exhausted | succeeded
+)
+
+AGENT_LOOP_REFLECTIONS = Counter(
+    "agent_loop_reflections_total",
+    "G1 plan/verify/reflect loop activity",
+    ["outcome"],  # recover | give_up | verify_pass_first_try
+)
+
+AGENT_LOOP_BUILDS = Counter(
+    "agent_loop_builds_total",
+    "AgentLoop singleton builds (first-build vs cache-hit on the metrics side)",
+    ["outcome"],  # success | failed
+)
+
+
 # === Context-Memory engine metrics (P3) ===
 
 CTXMEM_OBSERVATIONS = Gauge(
@@ -343,6 +398,43 @@ def track_fallback(reason: str, latency_sec: float, input_tokens: int = 0, outpu
         HERMES_FALLBACK_TOKENS.labels(direction="input").inc(input_tokens)
     if output_tokens:
         HERMES_FALLBACK_TOKENS.labels(direction="output").inc(output_tokens)
+
+
+# === AgentLoop convenience wrappers (G7) ===
+
+def track_agent_loop_build(success: bool) -> None:
+    """Track AgentLoop singleton build outcome."""
+    AGENT_LOOP_BUILDS.labels(outcome="success" if success else "failed").inc()
+
+
+def track_agent_loop_run(mode: str, result: str, latency_sec: float) -> None:
+    """Track an AgentLoop invocation end-to-end.
+
+    result ∈ {success, clarify, fallback_no_text, fallback_error}.
+    """
+    AGENT_LOOP_RUNS.labels(mode=mode, result=result).inc()
+    AGENT_LOOP_LATENCY.labels(mode=mode).observe(latency_sec)
+
+
+def track_agent_loop_fallback(reason: str) -> None:
+    """Track a fallback-to-legacy event from the AgentLoop path."""
+    AGENT_LOOP_FALLBACKS.labels(reason=reason).inc()
+
+
+def track_agent_loop_retry(outcome: str) -> None:
+    """Track G5 retry layer activity.
+
+    outcome ∈ {triggered_transient, exhausted, succeeded}.
+    """
+    AGENT_LOOP_RETRIES.labels(outcome=outcome).inc()
+
+
+def track_agent_loop_reflection(outcome: str) -> None:
+    """Track G1 reflection loop activity.
+
+    outcome ∈ {recover, give_up, verify_pass_first_try}.
+    """
+    AGENT_LOOP_REFLECTIONS.labels(outcome=outcome).inc()
 
 
 # === Context-memory convenience wrappers ===

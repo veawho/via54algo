@@ -30,6 +30,14 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 import algorithm_router
+# G6 — AgentLoop production wiring (lazy import; only loaded when
+# AGENT_LOOP_ENABLED=1 or AGENT_LOOP_USERS is non-empty). Factory lives in
+# agent_loop_factory.py and is fail-open (any error ⇒ legacy path).
+try:
+    import agent_loop_factory  # noqa: F401  (intentional side-effect import)
+except Exception as _e:  # pragma: no cover  (defensive)
+    log.warning("[g6] failed to import agent_loop_factory: %s", _e)
+    agent_loop_factory = None
 from pi_pool import (
     pipeline_code_review, pipeline_bulk_lint, pipeline_git_op,
     pipeline_test_run, pipeline_web_fetch,
@@ -2671,9 +2679,100 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Step 1: classify first so we can label the status message
         classify_t0 = time.perf_counter()
         decision = None  # 在 except 时不会被错误地复用上一轮
+        # G6 — AgentLoop path. When ``agent_loop_used`` is True, the loop
+        # already produced the result text and Step 2 (dispatch) is skipped.
+        # On any failure or empty result we fall through to the legacy path.
+        agent_loop_used = False
+        agent_loop_result_text = None
         if msg.startswith("/img"):
             intent, conf, via = "image_gen", None, "algorithm"
             reporter.push("🎯 Routed → `image_gen` (SenseNova u1-fast)")
+        elif agent_loop_factory is not None and agent_loop_factory.is_enabled(user_id):
+            # === G6: Plan-Execute-Verify-Reflect + Slots + Clarify + Retry ===
+            # All opt-in via env flags inside the factory. Fail-open: any
+            # exception / no-text ⇒ ``agent_loop_used`` stays False and the
+            # legacy path below runs unchanged.
+            try:
+                _al_result = await asyncio.to_thread(
+                    agent_loop_factory.run_via_loop, msg, ctx
+                )
+            except Exception as _e:
+                log.warning("[g6] AgentLoop path raised (%s); falling back to legacy", _e)
+                _al_result = None
+            if _al_result and _al_result.get("text"):
+                agent_loop_used = True
+                agent_loop_result_text = _al_result["text"]
+                intent = _al_result["intent"]
+                conf = _al_result.get("confidence", 0.0)
+                via = "agent_loop"
+                _al_pipeline = _al_result.get("pipeline") or str(intent)
+                # Synthesize a decision-like stub so the legacy pipeline_key
+                # computation below stays correct (we still want the inflight
+                # intent tag to reflect the real pipeline name). NOTE: we
+                # intentionally omit ``intent`` so the implicit_positive hook
+                # below falls through to ``str(intent) if intent else None``
+                # (the stub's intent is already a plain string, not an enum,
+                # and legacy code expects ``decision.intent.value``).
+                decision = type("_Stub", (), {
+                    "pipeline": _al_pipeline,
+                    "confidence": conf,
+                })()
+                conf_str = f" · conf {conf:.2f}" if isinstance(conf, (int, float)) else ""
+                reporter.push(f"🎯 Routed → `{intent}`{conf_str}")
+                # Mirror the legacy side-effects so /correct, debounce, and
+                # implicit-correction all keep working.
+                LAST_CLASSIFICATION[user_id] = {
+                    "query": msg,
+                    "predicted": str(intent),
+                    "confidence": float(conf) if isinstance(conf, (int, float)) else 0.0,
+                    "ts": time.time(),
+                }
+                # === Fix A: mark state dirty so debounce loop flushes to disk ===
+                _mark_state_dirty()
+                # === Phase 0/b: 检测"用户在上轮基础上换 intent" → 隐式纠正信号 ===
+                try:
+                    _detect_and_record_implicit_correction(user_id, str(intent))
+                except Exception as _e:
+                    log.debug("[implicit_correction] hook failed: %s", _e)
+                if METRICS_ENABLED and isinstance(conf, (int, float)):
+                    metrics.track_route(
+                        intent=intent, source="agent_loop", pipeline=_al_pipeline,
+                        confidence=conf, latency_ms=(time.perf_counter() - classify_t0) * 1000.0,
+                    )
+                # G7 — caller-side AgentLoop success count (channel view).
+                # This complements the factory-side metrics: factory knows
+                # the loop's internal verdict (success/clarify/no_text/...);
+                # the adapter knows whether the *user* got an answer via
+                # AgentLoop (here: yes).
+                try:
+                    if METRICS_ENABLED:
+                        metrics.track_agent_loop_fallback("adapter:success")
+                except Exception:
+                    pass
+                log.info(
+                    "[g6] dispatched via AgentLoop (intent=%s conf=%.2f turns=%d attempts=%d elapsed=%.2fs)",
+                    intent, float(conf) if isinstance(conf, (int, float)) else 0.0,
+                    _al_result.get("turns", 0), _al_result.get("attempts", 0),
+                    _al_result.get("elapsed", 0.0),
+                )
+            else:
+                err = (_al_result or {}).get("error") or "no text"
+                # G7 — caller-side fallback metric (channel view).
+                # 这里的 fallback 与 factory 内部的 _emit_run 是两个维度：
+                # factory 看到了 AgentLoop 出口的语义 (clarify/no_text/error)，
+                # adapter 看到了"是否走到 legacy path"——两个 counter 都报 1。
+                try:
+                    if metrics is not None:
+                        fallback_reason = "no_text" if not err else (
+                            "clarify" if err is None else "error"
+                        )
+                        metrics.track_agent_loop_fallback(f"adapter:{fallback_reason}")
+                except Exception:
+                    pass
+                log.info(
+                    "[g6] AgentLoop produced no text (err=%s); falling back to legacy",
+                    err,
+                )
         else:
             try:
                 decision = algorithm_router.classify(msg, ctx)
@@ -2715,11 +2814,40 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pipeline_key = decision.pipeline
         else:
             pipeline_key = intent.value if hasattr(intent, "value") else str(intent)
+        # === G6: short-circuit dispatch when AgentLoop already produced text ===
+        # The loop ran decide→act→observe end-to-end on a worker thread; the
+        # pipeline was invoked inside ``act`` so re-running it here would be
+        # a duplicate call (and potentially double-charge the LLM). Just set
+        # ``result_text`` and let the post-dispatch flow use it.
+        if agent_loop_used:
+            result_text = agent_loop_result_text
+            elapsed = time.perf_counter() - started
+            if METRICS_ENABLED:
+                metrics.track_pipeline(intent, time.perf_counter() - classify_t0, status="ok")
+                metrics.track_response(channel="telegram", status="ok")
+            log.info(
+                "  → intent=%s via=agent_loop elapsed=%.3fs turns=%d attempts=%d",
+                intent, elapsed,
+                (_al_result or {}).get("turns", 0),
+                (_al_result or {}).get("attempts", 0),
+            )
+            # === Fix B: 更新 in-flight 条目上的 intent (镜像 legacy 行为) ===
+            if task_id in _INFLIGHT_TASKS:
+                _INFLIGHT_TASKS[task_id]["intent"] = str(pipeline_key) if pipeline_key else "unknown"
+                _save_pending_tasks()
+            # Skip the legacy dispatch block below entirely by jumping to the
+            # post-dispatch implicit_positive block via a flag (no GOTO in
+            # Python; we wrap the legacy dispatch in an ``if`` below).
+            _dispatch_done = True
+        else:
+            _dispatch_done = False
         # === Fix B: 更新 in-flight 条目上的 intent, 让崩溃扫描能看到原 intent ===
-        if task_id in _INFLIGHT_TASKS:
-            _INFLIGHT_TASKS[task_id]["intent"] = str(pipeline_key) if pipeline_key else "unknown"
-            _save_pending_tasks()
-        if pipeline_key and pipeline_key in PIPELINE_DISPATCH:
+        # G6 path: AgentLoop already updated this in its branch above.
+        if not _dispatch_done:
+            if task_id in _INFLIGHT_TASKS:
+                _INFLIGHT_TASKS[task_id]["intent"] = str(pipeline_key) if pipeline_key else "unknown"
+                _save_pending_tasks()
+        if not _dispatch_done and pipeline_key and pipeline_key in PIPELINE_DISPATCH:
             pipeline_fn = PIPELINE_DISPATCH[pipeline_key]
             # Build a per-pipeline callback if the dispatcher signature accepts one
             on_prog = _make_on_progress(reporter, intent.value if hasattr(intent, "value") else str(intent))
@@ -2757,7 +2885,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if METRICS_ENABLED:
                 metrics.track_pipeline(intent, time.perf_counter() - pipe_t0, status="ok")
             result_text = str(payload).strip() or "❌ Pipeline returned no output"
-        else:
+        elif not _dispatch_done:
             # Fallback: smart_route (Pi fallback / hermes_compat)
             on_prog = _make_on_progress(reporter, intent or "pi_fallback")
             fallback_t0 = time.perf_counter()

@@ -227,6 +227,14 @@ OVERRIDES: List[Override] = [
         timeout_sec=60,
         description="Slash command: bare /service — broad health sweep",
     ),
+    # === P2 修复 #6: /health 显式命令 ===
+    Override(
+        pattern=r"^/health\s*$",
+        intent=Intent.SERVICE_HEALTH,
+        pipeline="service_health",
+        timeout_sec=60,
+        description="Slash command: explicit /health",
+    ),
     # === v2 expansion: regex overrides (stronger than ML) for new intents ===
     # Log analyze — bare 'tail/grep/cat X.log' / X.out / X.json should always win
     # Allow common flags (-f, -n, -F) between verb and path; also match bare /var/log paths.
@@ -307,18 +315,25 @@ RULES: List[Rule] = [
     # Bulk lint
     Rule(r"\b(?:lint|format|检查|格式化)\s+(?:all|every|全部|所有)", Intent.BULK_LINT, "bulk_lint_fanout", n_workers=8),
     Rule(r"\b(?:lint|format|检查|格式化)\s+\*", Intent.BULK_LINT, "bulk_lint_fanout", n_workers=4),
+    # === P3: 跑一遍 lint / run lint ===
+    Rule(r"(?:跑|运行|执行|run)\s*(?:一遍|一下|一次|all|全部)?\s*(?:lint|ruff|flake8|pylint|eslint|prettier|格式检查)", Intent.BULK_LINT, "bulk_lint_fanout", confidence=0.9),
     # Doc translate
     Rule(r"\btranslate\b.*\bto\s+\w+", Intent.DOC_TRANSLATE, "doc_translate_fanout", n_workers=4),
     Rule(r"翻译.*(?:成|为|到)(?:中文|英文|英语|日文|日语|韩文|韩语|法文|法语|德文|德语|西班牙文|西班牙语|\w+)", Intent.DOC_TRANSLATE, "doc_translate_fanout", n_workers=4),
-    Rule(r"(?:translate|翻译)", Intent.DOC_TRANSLATE, "doc_translate_fanout", n_workers=2, confidence=0.85),
+    # === P2 修复 #3: 翻译在 slash 分隔列表 (git/lint/翻译/review) 中不应匹配 ===
+    # 负向 lookbehind/lookahead: 前后有 / 或 | 分隔符说明是命令列表, 不是翻译意图
+    # 纯 (?:translate|翻译) 太宽, 会匹配 git/lint/翻译/review 中的 "翻译"
+    Rule(r"(?<![|/])(?:translate|翻译)(?![|/])", Intent.DOC_TRANSLATE, "doc_translate_fanout", n_workers=2, confidence=0.85),
     # Multi-file edit
     Rule(r"\b(?:rename|refactor)\b.*\bin\s+[\w./]+", Intent.MULTI_FILE_EDIT, "multi_file_edit", n_workers=4),
     Rule(r"\b(?:rename|refactor|改|替换)\b", Intent.MULTI_FILE_EDIT, "multi_file_edit", confidence=0.85),
     # Git
-    Rule(r"\bgit\s+(commit|push|pull|merge|rebase|branch|status|diff|log|fetch|clone)\b", Intent.GIT_OPERATION, "git_op"),
+    Rule(r"\bgit\s+(commit|push|pull|merge|rebase|branch|status|diff|log|fetch|clone|add|init|tag|stash|show|remote|restore|checkout|reset)\b", Intent.GIT_OPERATION, "git_op"),
     Rule(r"\b(?:PR|pull request)\b", Intent.GIT_OPERATION, "git_op"),
     # Test
     Rule(r"\b(?:run\s+)?(?:pytest|jest|mocha|cargo\s+test|go\s+test|npm\s+test|yarn\s+test)\b", Intent.TEST_RUN, "test_run"),
+    # === P3: 中文测试命令 (运行 pytest / 跑一遍测试) ===
+    Rule(r"(?:运行|跑|执行)\s*(?:一遍|一下|一次|全部|全量)?\s*(?:pytest|jest|mocha|cargo\s+test|go\s+test|npm\s+test|yarn\s+test|测试|test)", Intent.TEST_RUN, "test_run", confidence=0.9),
     Rule(r"\b(?:测试|test)\s+(?:all|every|全部)", Intent.TEST_RUN, "test_run", confidence=0.85),
     # Image
     Rule(r"\b(?:draw|画|generate\s+image|生成图|image\s+gen)\b", Intent.IMAGE_GEN, "image_gen"),
@@ -331,15 +346,49 @@ RULES: List[Rule] = [
     # Log analyze
     Rule(r"\b(?:tail|grep|cat|less|head)\b[^\n]*\.(?:log|out|json)\b", Intent.LOG_ANALYZE, "log_analyze", confidence=0.9),
     Rule(r"\b(?:log|日志)\s+(?:analyze|分析|check|查看|读)[^\n]*\.(?:log|out|json)?", Intent.LOG_ANALYZE, "log_analyze", confidence=0.85),
+    # === P3: 中文日志分析命令 (查/看/读 + 日志 + 可选错误词) ===
+    Rule(r"(?:查|看|读|检查|查看|分析|analyze|grep|tail|cat|less|head)[^\n]*(?:日志|log\b|logfile)[^\n]*(?:报错|错误|error|exception|warn|警告)?", Intent.LOG_ANALYZE, "log_analyze", confidence=0.9),
     # DB query
     Rule(r"\b(?:SELECT|sqlite3?)\b[^\n]*\.(?:db|sqlite)", Intent.DB_QUERY, "db_query", confidence=0.92),
     Rule(r"\b(?:query|查询)\b[^\n]*(?:state|kanban|verification_evidence)\.db", Intent.DB_QUERY, "db_query", confidence=0.88),
     # Service health
     Rule(r"\b(?:systemctl|service\s+status|journalctl)\b", Intent.SERVICE_HEALTH, "service_health", confidence=0.9),
-    Rule(r"\b(?:check|看|查)\b[^\n]*(?:service|服务)\b[^\n]*(?:status|状态|health|健康)", Intent.SERVICE_HEALTH, "service_health", confidence=0.85),
+    # === P3 修复: 中文 \b 边界 bug — 检查/看下/查一下 内部 \b 永不匹配, 去掉 \b 改用多字词 + 上下文关键词 ===
+    Rule(r"(?:check|检查|查看|看下|看看|查一下|查|看)[^\n]*(?:service|服务)[^\n]*(?:status|状态|health|健康|正常|运行|是否)", Intent.SERVICE_HEALTH, "service_health", confidence=0.9),
+    # === P3: redis/数据库 健康检查 (看下 redis 健康) ===
+    Rule(r"(?:check|检查|查看|看下|看看|查一下|查|看)[^\n]*(?:redis|数据库|mysql|postgres|mongodb|db)[^\n]*(?:health|健康|status|状态|正常|运行|可用)", Intent.SERVICE_HEALTH, "service_health", confidence=0.9),
+    Rule(r"\b(?:redis|数据库|mysql|postgres|mongodb)\b[^\n]*(?:health|健康|status|状态|正常|运行|可用)", Intent.SERVICE_HEALTH, "service_health", confidence=0.85),
     # Code search
     Rule(r"\b(?:grep|rg|ripgrep|find\s+[^\n]*-name)\b[^\n]*\.(?:py|js|ts|go|rs|java|cpp|c|h|md)\b", Intent.CODE_SEARCH, "code_search", confidence=0.88),
     Rule(r"\b(?:find|search|grep|找|搜)\b[^\n]*\b(?:function|class|def\s+\w+|method)\b[^\n]*\b(?:in|at|on)\b", Intent.CODE_SEARCH, "code_search", confidence=0.85),
+    # === P3: 中文代码搜索 (搜代码里 claude 的调用) ===
+    Rule(r"(?:搜|找|查|搜索|search|grep|rg|ripgrep)[^\n]*(?:代码|code\b|文件|file\b|class|函数|调用|引用)", Intent.CODE_SEARCH, "code_search", confidence=0.9),
+    # === P1: 扩展 service_health / technical_issue_rootcause ===
+    # 业界 (Rasa/claude-mem/mem0) 共识: 服务健康 + 技术诊断必须有确定性 keyword 规则兜底,
+    # 不能只靠 ML (中文长句 ML conf 经常 < 0.5)。
+    # === P2 修复 #1: api-key 纯检查 (无 生效/有效 等后缀) 也路由到 service_health ===
+    # 常见形态: "检查minimax-cn api-key" / "check api-key" / "check api key" / "验证api-key是否生效"
+    Rule(r"\b(?:check|检查|查|看|诊断|验证|确认)\b[^\n]*\b(?:api-key|apikey|api_key|key)\b[^\n]*\b(?:生效|有效|可用|active|valid|能用|过期|是否|状态)\b", Intent.SERVICE_HEALTH, "service_health", confidence=0.9),
+    Rule(r"\b(?:api-key|apikey|api_key|api\s+key)\b", Intent.SERVICE_HEALTH, "service_health", confidence=0.80),
+    Rule(r"\b(?:主模型|当前模型|主\s*llm|当前算法|当前\s*llm|默认\s*llm|主模型\s*llm)\b", Intent.SERVICE_HEALTH, "service_health", confidence=0.85),
+    Rule(r"\b(?:minimax|sensenova|deepseek|gpt|claude|llama|qwen|provider)\b[^\n]*\b(?:生效|可用|active|valid|fallback|降级|是当前|是否生效)\b", Intent.SERVICE_HEALTH, "service_health", confidence=0.85),
+    Rule(r"\b(?:provider|提供商|渠道|channel)\b[^\n]*\b(?:health|健康|status|状态|可用)\b", Intent.SERVICE_HEALTH, "service_health", confidence=0.85),
+    # === P1: 技术问题根因诊断 (铁律 #3) ===
+    # 所有 "失效"/"怎么回事"/"为什么"/"是否会自动降级"/"之前...提示" → rootcause
+    Rule(r"(?:怎么回事|为什么|怎么回[事体]|什么情况|什么原[因由])\s*[？?]?\s*$", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.95),
+    # === P2 修复 #2: 纯 "provider + 失效" 也路由到 rootcause (无需同时出现 降级/fallback) ===
+    # 常见形态: "如果minimax 失效" / "minimax 失效了" / "deepseek 不可用"
+    # 使用 .*? (惰性) 避免贪婪匹配吞掉后续关键词    # === P2 修复 #2: 纯 "provider + 失效" 也路由到 rootcause (无需同时出现 降级/fallback) ===
+    # 常见形态: "如果minimax 失效" / "minimax 失效了" / "deepseek 不可用"
+    # 使用 .*? (惰性) 避免贪婪匹配吞掉后续关键词
+    Rule(r"(?:如果|假如|要是|可能).*?(?:minimax|sensenova|deepseek|gpt|claude|llama|qwen|provider|api|模型).*?(?:失效[了]?|失败[了]?|出错[了]?|不可用|故障|down|挂了|不能用了|怎么办)", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.92),
+    Rule(r"(?:provider|模型|服务|api).*?(?:失效[了]?|失败[了]?|出错[了]?|不可用|故障|down|挂了|不能用了|怎么办)", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.88),
+    Rule(r"(?:minimax|sensenova|deepseek|gpt|claude|llama|qwen).*?(?:失效[了]?|失败[了]?|出错[了]?|不可用|故障|down|挂了|不能用了|怎么办)", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.90),
+    Rule(r"(?:失效|失败|出错|错了|fail|error|failed).*?(?:降级|fallback|recover|恢复|自动)", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.9),
+    Rule(r"\b(?:失效|失败|出错|错了|fail|error|failed)\b[^\n]*\b(?:降级|fallback|recover|恢复|自动)\b", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.9),
+    Rule(r"\b(?:是否会自动|会不会|能不能)\b[^\n]*\b(?:降级|fallback|重试|恢复)\b", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.9),
+    Rule(r"(?:之前我收到|之前收到的|之前那个|上一个|上轮|上一个提示)[^\n]*(?:提示|消息|错误|反馈)", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.92),
+    Rule(r"\b(?:root\s*cause|根因|诊断|debug|排查|出了什么问题|出啥问题)\b", Intent.TECHNICAL_ISSUE_ROOTCAUSE, "rootcause_analysis", confidence=0.85),
 ]
 
 # Compute specificity once
@@ -445,7 +494,7 @@ INTENT_BINDINGS: Dict[str, Dict[str, Any]] = {
         "n_workers":  1,
         "model":      "MiniMax-M3",
         "timeout_sec": 300,
-        "min_conf":   0.0,  # generic_chat is the sink — no min
+        "min_conf":   0.45,  # P2: 低 conf 让 Rule 兜底 (避免 ML 抢 pytest 等确定性 keyword)
     },
     Intent.TECHNICAL_ISSUE_ROOTCAUSE.value: {
         "pipeline":   "rootcause_analysis",
@@ -517,6 +566,9 @@ def _binding_for(intent_name: str, fallback: Optional[Dict] = None) -> Dict[str,
 
 
 # === Override caching (invariant 2) ===
+# P3 修复 #5: 缓存键 = (session_id, message)。
+# 原实现只按 session_id 缓存 → 同一会话内第二条不同消息会被首条决策污染 (实测必错)。
+# 复合键保留 invariant #2 的幂等意图 (同消息不重复 classify), 但不串消息。
 _DECISION_CACHE: Dict[str, RoutingDecision] = {}
 
 
@@ -679,6 +731,71 @@ def _classify_ml(message: str, ctx: Dict) -> Optional[RoutingDecision]:
     return decision
 
 
+# === Fix #3+: 延续关键词 (中文短语 + 短指令动词) ===
+# 业界 (letta/Rasa/claude-mem) 共识: continuation 是 dialogue state, 不是 intent。
+# 短查询 + 含延续词 + 有 recent_turns → 走 continuation, 让 chat_history 起作用。
+# Fix #3 原条件只覆盖"短", 这里扩展为"短 OR 含延续关键词 OR 中等长度+延续语气"。
+_CONTINUATION_KEYWORDS = (
+    r"然后继续", r"接着", r"继续", r"继续做", r"推进", r"继续推进",
+    r"全量", r"全做", r"下一步", r"继续下一步", r"直接开干", r"直接干",
+    r"继续深度", r"继续执行", r"做完.*然后", r"再.*继续",
+    r"继续.*修复", r"继续.*自检", r"继续.*路线图", r"继续.*完成",
+    r"修复.*继续", r"自检.*继续", r"完成.*继续", r"做.*继续",
+    r"继续优化", r"继续测试", r"继续验证", r"继续升级",
+    r"继续深入", r"继续研究", r"继续分析", r"继续观察", r"继续监控",
+    r"继续推进", r"继续探索", r"继续对比", r"继续扫", r"继续搞",
+    r"继续开始", r"继续搞定", r"继续弄", r"继续盘", r"继续检",
+    r"按.*继续", r"按建议.*继续", r"按推荐.*继续",
+    r"做完.*继续", r"做完后.*继续", r"完成后.*继续",
+    r"逐个修复", r"逐个.*继续", r"全量.*继续", r"全量执行", r"全量修复",
+    r"按优先级", r"按优先", r"按之前", r"按上轮", r"按上一轮",
+    r"按之前.*继续", r"按上轮.*继续",
+    r"深度自检", r"深度研究", r"深度分析", r"深度对比",
+    # === P2 修复 #4: 长句行动关键词 (对比/针对/给出/最佳路径/最优解决方案) ===
+    r"对比", r"针对", r"给出", r"最佳路径", r"最优解决方案", r"最佳方案",
+    r"实测.*语义", r"实测.*指令", r"指令.*语义",
+    r"按.*执行", r"按.*修复", r"按.*推进", r"按.*测试",
+    r"全量执行", r"全量修复", r"全量推进", r"全量测试",
+)
+_CONTINUATION_PAT = re.compile("|".join(_CONTINUATION_KEYWORDS))
+
+# === P3 修复 #4: 显式日志分析命令检测 (Layer 0.5, 先于 铁律) ===
+_LOG_CMD_RE = re.compile(r"(?:查|看|读|检查|查看|分析|analyze|grep|tail|cat|less|head)[^\n]*(?:日志|log\b|logfile)", re.IGNORECASE)
+_LOG_Q_RE = re.compile(r"(?:为什么|怎么回事|什么原因|咋回事|怎么办|如何解决|能不能修)")
+
+
+def _continuation_signal(message: str) -> tuple:
+    """Fix #3+: 检测延续信号. 返回 (is_cont, reason, n_compact, n_total)."""
+    msg = message.strip()
+    msg_no_punct = re.sub(r"[？?！!,。.\s]+", "", msg)
+    n_compact = len(msg_no_punct)
+    n_total = len(msg)
+    # (1) Fix #3 原条件: 短 (<=8 chars 实际字符 / <=25 总长)
+    # P2 修复 #6: 如果消息以 / 开头 (显式命令), 不视为 continuation, 让 Override 层处理
+    if n_compact <= 8 and n_total <= 25 and not msg.startswith("/"):
+        return True, "short msg", n_compact, n_total
+    # (2) 新增: 含延续关键词
+    m = _CONTINUATION_PAT.search(msg)
+    if m:
+        return True, f"keyword '{m.group(0)}'", n_compact, n_total
+    # (3) 新增: 中等长度 + 延续语气 (8-30 chars, 25-80 总长)
+    if 8 < n_compact <= 30 and 25 < n_total <= 80:
+        return True, "medium continuation tone", n_compact, n_total
+    # (4) P2 修复 #4: 长句 (>80 总长) + 含延续关键词 → continuation
+    if n_total > 80:
+        m = _CONTINUATION_PAT.search(msg)
+        if m:
+            return True, f"long+keyword '{m.group(0)}'", n_compact, n_total
+        return False, "", n_compact, n_total
+    # (5) P2 修复 #3: slash 分隔命令列表 (git/lint/翻译/review/web) + 有 recent_turns → continuation
+    # 形态: 仅由 / 或 | 分隔的 3+ 个命令/关键词, 不含空格或中文上下文
+    if n_total <= 80 and "/" in msg and " " not in msg:
+        parts = [p.strip() for p in msg.replace("|", "/").split("/")]
+        if len(parts) >= 3 and all(len(p) <= 20 for p in parts):
+            return True, "slash-cmd-list", n_compact, n_total
+    return False, "", n_compact, n_total
+
+
 def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDecision:
     """Pure routing logic — no observability side-effects.
 
@@ -687,11 +804,32 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
     """
     ctx = context or {}
 
-    # Invariant 2: classify once per session
+    # Invariant 2: classify once per session (同消息幂等, 不同消息不串缓存 — P3 修复 #5)
     session_id = ctx.get("session_id")
-    if session_id and session_id in _DECISION_CACHE:
+    cache_key = f"{session_id}:{message}" if session_id else None
+    if cache_key and cache_key in _DECISION_CACHE:
         log.debug(f"Using cached decision for session {session_id}")
-        return _DECISION_CACHE[session_id]
+        return _DECISION_CACHE[cache_key]
+
+    # ============================================================
+    # Layer 0.5: 显式日志分析命令 (P3 修复 #4) — 先于 铁律 判定
+    # ============================================================
+    # "查一下日志里的报错" 是命令 (LOG_ANALYZE), 不是技术问题报告 (rootcause)。
+    # 业界 (Rasa) 共识: imperative 动作指令由确定性 pipeline 处理; 疑问/报告才走 rootcause。
+    # 守卫1: 不以 / 开头 (显式 slash 命令留给 Override 层); 守卫2: 排除疑问句 (为什么/怎么回事 → rootcause)。
+    if not message.lstrip().startswith("/") and _LOG_CMD_RE.search(message) and not _LOG_Q_RE.search(message):
+        log.debug("Layer 0.5 显式日志命令 → LOG_ANALYZE")
+        return RoutingDecision(
+            intent=Intent.LOG_ANALYZE,
+            confidence=0.90,
+            pipeline="log_analyze",
+            n_workers=2,
+            model=DEFAULT_ROUTE.model,
+            timeout_sec=120,
+            reasoning="Layer 0.5: 显式日志分析命令 (查/看/读 + 日志)",
+            source=RouteSource.RULE,
+            specificity=100_001,  # 仅高于 铁律 (100_000); slash 命令已被守卫交给 Override
+        )
 
     # ============================================================
     # Layer 0: 铁律规则 — 技术问题根因分析（最高优先级）
@@ -742,27 +880,57 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
 
     # Layer 2: ML classifier (Qwen3-Embedding + LR/MLP)
     ml_decision = _classify_ml(message, ctx)
+    # === P3 修复 #6: ML 判 continuation 但无对话上下文 → 不可信, 降级给 rule/default ===
+    # continuation 的前提是 recent_turns (chat_history); 无上下文时 ML 的 continuation 是假阳性。
+    if ml_decision is not None and ml_decision.intent == Intent.CONTINUATION and not ctx.get("recent_turns"):
+        log.debug(f"ML continuation without recent_turns (conf={ml_decision.confidence:.2f}) → 降级")
+        ml_decision = None
     if ml_decision is not None:
-        # === Fix #3: 短 + 有最近对话 + ML 低 conf → 升级为 continuation (让 chat_history 起作用)
-        if ml_decision.confidence < 0.6 and ctx.get("recent_turns"):
-            msg_compact = re.sub(r"[？?！!,。.\s]+", "", message.strip())
-            if len(msg_compact) <= 8 and len(message.strip()) <= 25:
-                log.debug("Fix #3: ML low conf (%.2f) + short msg + recent_turns → continuation",
-                          ml_decision.confidence)
-                ml_decision = RoutingDecision(
+        # === P3 修复 #1 (核心): Rule 兑底必须先于 Fix#3+ continuation 升级 ===
+        # 原顺序 bug: Fix#3+ 先把 conf 抬到 0.85, 导致下方 <0.55 Rule 兜底永不触发,
+        # 确定性命令 (运行 pytest / 翻译这个文档 / 查日志 / 跑 lint) 被 continuation 抢走。
+        # 业界 (smista/mem0) 共识: Rule 是确定性高优先级, ML 中低 conf 不应覆盖 Rule。
+        # 阈值对齐 0.6 (与 continuation hijack 同阈), 避免 0.55-0.6 窗口被 hijack 抢走确定性命令。
+        fallback_decision = None
+        if ml_decision.confidence < 0.6:
+            for rule in RULES:
+                if rule.matches(message):
+                    fallback_decision = RoutingDecision(
+                        intent=rule.intent,
+                        confidence=max(rule.confidence, ml_decision.confidence),
+                        pipeline=rule.pipeline,
+                        n_workers=rule.n_workers,
+                        model=rule.model,
+                        timeout_sec=rule.timeout_sec,
+                        reasoning=f"P3 Rule 兑底 over ML: {rule.description} (ML conf={ml_decision.confidence:.2f})",
+                        source=RouteSource.RULE,
+                        specificity=rule.specificity + 100,  # beats raw ML (5000)
+                    )
+                    log.debug("P3+: ML low conf (%.2f) < 0.6, Rule '%s' wins (spec=%d)",
+                              ml_decision.confidence, rule.description, rule.specificity)
+                    break
+        # === Fix #3+: 仅当无确定性 Rule 命中时, 低 conf + 延续信号 + recent_turns → continuation
+        if fallback_decision is None and ml_decision.confidence < 0.6 and ctx.get("recent_turns"):
+            is_cont, reason, n_compact, n_total = _continuation_signal(message)
+            if is_cont:
+                log.debug("Fix #3+: ML low conf (%.2f) + %s → continuation",
+                          ml_decision.confidence, reason)
+                fallback_decision = RoutingDecision(
                     intent=Intent.CONTINUATION,
                     confidence=0.85,
                     pipeline="hermes_main",
                     n_workers=1,
                     model=DEFAULT_ROUTE.model,
                     timeout_sec=DEFAULT_ROUTE.timeout_sec,
-                    reasoning=f"Fix #3: continuation override (was ML→{ml_decision.intent.value}@{ml_decision.confidence:.2f})",
+                    reasoning=f"Fix #3+: continuation override ({reason}, was ML→{ml_decision.intent.value}@{ml_decision.confidence:.2f})",
                     source=RouteSource.RULE,
                     specificity=6000,
                 )
+        if fallback_decision is not None:
+            ml_decision = fallback_decision
         log.debug(f"ML matched: {ml_decision.reasoning}")
-        if session_id:
-            _DECISION_CACHE[session_id] = ml_decision
+        if cache_key:
+            _DECISION_CACHE[cache_key] = ml_decision
         return ml_decision
 
     # Layer 2b: Rule (regex, specificity-sorted) — fallback when ML is silent
@@ -782,16 +950,14 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
             )
 
     # Layer 3: Default
-    # === Fix #3: 延续上一轮 — 短查询 + 有最近对话 → 按 continuation 路由
+    # === Fix #3+: 延续上一轮 — 短 OR 含延续关键词 OR 中等长度延续语气 + 有最近对话 → continuation
     # 让 chat_history (Fix #1) 被准确利用, 而不是被低 confidence 抹平
     if ctx.get("recent_turns"):
-        msg_compact = message.strip()
-        msg_no_punct = re.sub(r"[？?！!,。.\s]+", "", msg_compact)
-        # 条件: 短 (< 15 chars 实际字符) 且去除标点后剩 < 8 个
-        is_short = len(msg_no_punct) <= 8 and len(msg_compact) <= 25
+        is_cont, reason, n_compact, n_total = _continuation_signal(message)
         # 同时不能被上面任何 Layer 匹配 (一般默认路径才走到这里)
-        if is_short:
-            log.debug("Fix #3: continuation intent detected (short msg + chat_history)")
+        if is_cont:
+            log.debug("Fix #3+: continuation intent detected (%s, n_compact=%d, n_total=%d)",
+                      reason, n_compact, n_total)
             return RoutingDecision(
                 intent=Intent.CONTINUATION,
                 confidence=0.85,    # 足以跨过 smart_route 的 0.7 threshold
@@ -799,7 +965,7 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
                 n_workers=1,
                 model=DEFAULT_ROUTE.model,
                 timeout_sec=DEFAULT_ROUTE.timeout_sec,
-                reasoning="Fix #3: continuation (short follow-up + recent turns)",
+                reasoning=f"Fix #3+: continuation ({reason} + recent turns)",
                 source=RouteSource.RULE,
                 specificity=5000,   # 低于 Override(10000) 高于通用 Rule (≤50)
             )
@@ -828,8 +994,8 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
         source=RouteSource.DEFAULT,
         specificity=0,
     )
-    if session_id:
-        _DECISION_CACHE[session_id] = decision
+    if cache_key:
+        _DECISION_CACHE[cache_key] = decision
     return decision
 
 
