@@ -92,6 +92,7 @@ def fallback_to_pi(message: str, context: dict, timeout: int = None,
             on_progress=on_progress,
             model=context.get("model") or "MiniMax-M3",
             provider=context.get("provider") or "minimax-cn",
+            user_id=str(context.get("user_id") or "").strip() or None,
         )
         # === Provider health bookkeeping (P1-6 加固 2026-08-02 18:13) ===
         # Attribution fix (2026-08-02 22:58): run_pi_rpc may have fallen back

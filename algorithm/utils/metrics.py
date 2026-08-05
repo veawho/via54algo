@@ -283,6 +283,39 @@ AGENT_LOOP_BUILDS = Counter(
 )
 
 
+# === Token-budget metrics (G8) ===
+
+TOKEN_BUDGET_USED = Gauge(
+    "token_budget_used_total",
+    "Per-user cumulative token usage today (UTC day)",
+    ["user"],
+)
+
+TOKEN_BUDGET_REMAINING = Gauge(
+    "token_budget_remaining_total",
+    "Per-user remaining tokens for today (UTC day)",
+    ["user"],
+)
+
+TOKEN_BUDGET_EXCEEDED = Counter(
+    "token_budget_exceeded_total",
+    "Token-budget rejection events",
+    ["user", "reason"],  # reason: per_call | daily
+)
+
+TOKEN_BUDGET_TOKENS_ESTIMATED = Histogram(
+    "token_budget_estimated_tokens",
+    "Estimated tokens per call (input+output) — chars/4 heuristic",
+    buckets=[50, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000],
+)
+
+TOKEN_BUDGET_RESERVES = Counter(
+    "token_budget_reserves_total",
+    "Token-budget pre-call reservation outcomes",
+    ["outcome"],  # ok | per_call_exceeded | daily_exceeded | disabled
+)
+
+
 # === Context-Memory engine metrics (P3) ===
 
 CTXMEM_OBSERVATIONS = Gauge(
@@ -435,6 +468,35 @@ def track_agent_loop_reflection(outcome: str) -> None:
     outcome ∈ {recover, give_up, verify_pass_first_try}.
     """
     AGENT_LOOP_REFLECTIONS.labels(outcome=outcome).inc()
+
+
+# === Token-budget convenience wrappers (G8) ===
+
+def track_token_budget_used(user: str, used: int) -> None:
+    """Refresh the per-user used/remaining Gauges."""
+    TOKEN_BUDGET_USED.labels(user=user).set(used)
+    # remaining needs daily limit; look it up via env (best-effort, falls back to 100k)
+    try:
+        daily = int(os.environ.get("TOKEN_BUDGET_DAILY", "100000"))
+    except ValueError:
+        daily = 100000
+    TOKEN_BUDGET_REMAINING.labels(user=user).set(max(0, daily - used))
+
+
+def track_token_budget_exceeded(user: str, reason: str) -> None:
+    """Track a budget rejection (per_call | daily)."""
+    TOKEN_BUDGET_EXCEEDED.labels(user=user, reason=reason).inc()
+
+
+def observe_token_budget_estimated(tokens: int) -> None:
+    """Observe a per-call token estimate."""
+    if tokens > 0:
+        TOKEN_BUDGET_TOKENS_ESTIMATED.observe(tokens)
+
+
+def track_token_budget_reserve(outcome: str) -> None:
+    """Track a pre-call reserve() outcome."""
+    TOKEN_BUDGET_RESERVES.labels(outcome=outcome).inc()
 
 
 # === Context-memory convenience wrappers ===

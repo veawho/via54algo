@@ -1939,6 +1939,7 @@ def _pi_prompt_handler(msg, ctx):
         prompt, cwd=ctx.get("cwd", "/root"),
         model=ctx.get("model") or DEFAULT_MODEL,
         provider=ctx.get("provider") or DEFAULT_PROVIDER,
+        user_id=str(ctx.get("user_id") or "").strip() or None,
     )
     if result.error:
         # Annotate the error so the user sees how far the worker got

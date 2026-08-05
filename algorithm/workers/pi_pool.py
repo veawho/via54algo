@@ -457,12 +457,20 @@ def run_pi_rpc(
     terminate_grace_sec: float = 5.0,
     fallback_chain: Optional[List[tuple]] = None,
     intent: str = "default",
+    user_id: Optional[str] = None,  # G8: token-budget attribution
 ) -> PiResult:
     """Run a Pi RPC worker with lifecycle-safe cleanup and bounded retries.
 
     The wall-clock timeout is a ceiling for each attempt. Idle timeout detects
     a worker that emits no RPC events. Only clearly transient provider/network
     failures are retried; hard/idle timeouts are reported with diagnostics.
+
+    G8 (2026-08-05): if `user_id` is provided and TOKEN_BUDGET_ENABLED=1,
+    a per-user daily budget gate runs before the worker is spawned. A user
+    who exhausted their daily quota gets an immediate
+    error="token_budget_exceeded" without burning provider capacity on a
+    doomed call. After a successful call the actual input+output tokens
+    are recorded for accounting.
     """
     if timeout is None:
         timeout = _resolve_timeout(900, "PI_RPC_TIMEOUT_SEC")
@@ -545,6 +553,38 @@ def run_pi_rpc(
         except Exception:
             pass
 
+    # === G8: Token-budget gate (best-effort, fail-open) ===
+    _budget_reserved = 0
+    if user_id:
+        try:
+            from token_budget import is_enabled as _tb_enabled, get_budget as _tb_get, \
+                estimate_tokens as _tb_est, record as _tb_record
+            from metrics import track_token_budget_reserve
+            if _tb_enabled():
+                est = _tb_est(prompt)
+                allowed, _remaining, reason = _tb_get().reserve(user_id, est)
+                track_token_budget_reserve(reason if not allowed else "ok")
+                if not allowed:
+                    log.info("[g8] token budget gate: user=%s denied (%s) est=%d",
+                             user_id, reason, est)
+                    if on_progress:
+                        try:
+                            on_progress("token_budget_denied", {
+                                "user_id": user_id,
+                                "reason": reason,
+                                "estimated": est,
+                            })
+                        except Exception:
+                            pass
+                    return PiResult(
+                        text="", events_count=0, elapsed=0.0, model=model,
+                        provider=provider,
+                        error=f"token_budget_exceeded: {reason}",
+                    )
+                _budget_reserved = est
+        except Exception as _e:
+            log.debug("[g8] token budget gate skipped (module unavailable): %s", _e)
+
     total_started = time.time()
     total_events = 0
     last = PiResult(text="", events_count=0, elapsed=0, model=model,
@@ -611,6 +651,17 @@ def run_pi_rpc(
                       elapsed=total_elapsed, model=last.model or model,
                       provider=last.provider or provider,
                       error=last.error)
+
+    # === G8: record actual usage (best-effort, fail-open) ===
+    if user_id and not result.error:
+        try:
+            from token_budget import estimate_tokens as _tb_est, record as _tb_record
+            input_est = _tb_est(prompt)
+            output_est = _tb_est(result.text)
+            _tb_record(user_id, input_est, output_est, reserved=_budget_reserved)
+        except Exception as _e:
+            log.debug("[g8] token budget record skipped: %s", _e)
+
     if on_progress:
         try:
             on_progress("done", {
