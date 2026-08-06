@@ -762,6 +762,12 @@ _CONTINUATION_PAT = re.compile("|".join(_CONTINUATION_KEYWORDS))
 # === P3 修复 #4: 显式日志分析命令检测 (Layer 0.5, 先于 铁律) ===
 _LOG_CMD_RE = re.compile(r"(?:查|看|读|检查|查看|分析|analyze|grep|tail|cat|less|head)[^\n]*(?:日志|log\b|logfile)", re.IGNORECASE)
 _LOG_Q_RE = re.compile(r"(?:为什么|怎么回事|什么原因|咋回事|怎么办|如何解决|能不能修)")
+# Layer 0.4 守卫: 显式 review/audit/lint 命令 (动作指令, 非问题报告)。
+# 目标可为文件/目录 (src/ 或 *.py 等) 或主题词 (security/安全/漏洞/issues/problems)。
+_REVIEW_LINT_CMD_RE = re.compile(
+    r"(?i)\b(?:review|audit|lint|审查|审计)\b[^\n]*"
+    r"(?:security|安全|漏洞|[\w./-]+\.(?:py|js|ts|go|rs|java|cpp|c|h|md|json|yaml|yml|toml)|issues?|problems?)"
+)
 
 
 def _continuation_signal(message: str) -> tuple:
@@ -832,35 +838,52 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
         )
 
     # ============================================================
+    # Layer 0.4: 显式 review/audit/lint 命令守卫 — 先于 铁律 判定
+    # ============================================================
+    # "review src/auth.py for security issues" 是 code_review 命令,
+    # 但铁律 user_report 模式 (bug|issue|problem) 会把 "security issues"
+    # 里的主题名词误当技术问题报告 (0.70 ≥ 0.60 → 抢走 code_review)。
+    # 与 Layer 0.5 (显式日志命令) 同哲学: 显式动作指令由确定性规则层处理,
+    # 疑问/报告才走 rootcause。守卫命中 → 跳过 铁律。
+    _cmd_guard = None
+    if not message.lstrip().startswith("/"):
+        _cmd_guard = _REVIEW_LINT_CMD_RE.search(message)
+        if _cmd_guard:
+            log.debug(
+                f"Layer 0.4 显式命令 ({_cmd_guard.group(0)[:40]}) → 跳过铁律, 交确定性规则层"
+            )
+
+    # ============================================================
     # Layer 0: 铁律规则 — 技术问题根因分析（最高优先级）
     # ============================================================
     # 在消息进入正常路由前，先检测是否包含技术问题信号。
     # 如果是，直接路由到 rootcause_analysis pipeline，
     # 由 rootcause_analyzer 完成完整分析。
     # 此规则不可关闭，不可被 override 覆盖。
-    try:
-        from rootcause_analyzer import detect_technical_signal
-        tech_signal = detect_technical_signal(message, context=ctx)
-        if tech_signal is not None and tech_signal.confidence >= 0.60:
-            log.info(
-                f"Layer 0 铁律触发: kind={tech_signal.kind} "
-                f"conf={tech_signal.confidence:.2f} "
-                f"error={tech_signal.error_text[:60] if tech_signal.error_text else ''}"
-            )
-            return RoutingDecision(
-                intent=Intent.TECHNICAL_ISSUE_ROOTCAUSE,
-                confidence=tech_signal.confidence,
-                pipeline="rootcause_analysis",
-                n_workers=1,
-                model="MiniMax-M3",
-                timeout_sec=120,
-                reasoning=f"Layer 0 铁律: 检测到技术问题({tech_signal.kind}, conf={tech_signal.confidence:.2f})",
-                source="rootcause_rule",
-                specificity=100_000,  # 最高优先级 — 铁律不可被任何规则覆盖
-            )
-    except Exception as e:
-        # 铁律引擎不可用时降级（fail-open），不阻塞正常路由
-        log.debug(f"Layer 0 铁律 skipped (engine unavailable): {e}")
+    if not _cmd_guard:
+        try:
+            from rootcause_analyzer import detect_technical_signal
+            tech_signal = detect_technical_signal(message, context=ctx)
+            if tech_signal is not None and tech_signal.confidence >= 0.60:
+                log.info(
+                    f"Layer 0 铁律触发: kind={tech_signal.kind} "
+                    f"conf={tech_signal.confidence:.2f} "
+                    f"error={tech_signal.error_text[:60] if tech_signal.error_text else ''}"
+                )
+                return RoutingDecision(
+                    intent=Intent.TECHNICAL_ISSUE_ROOTCAUSE,
+                    confidence=tech_signal.confidence,
+                    pipeline="rootcause_analysis",
+                    n_workers=1,
+                    model="MiniMax-M3",
+                    timeout_sec=120,
+                    reasoning=f"Layer 0 铁律: 检测到技术问题({tech_signal.kind}, conf={tech_signal.confidence:.2f})",
+                    source="rootcause_rule",
+                    specificity=100_000,  # 最高优先级 — 铁律不可被任何规则覆盖
+                )
+        except Exception as e:
+            # 铁律引擎不可用时降级（fail-open），不阻塞正常路由
+            log.debug(f"Layer 0 铁律 skipped (engine unavailable): {e}")
 
     # Layer 1: Override
     for ov in OVERRIDES:
