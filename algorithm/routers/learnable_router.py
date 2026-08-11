@@ -507,11 +507,22 @@ class OfflineClassifier:
 # Temperature calibration (Platt-style on held-out fold)
 # ============================================================
 
-def fit_temperature(probs: NDArray, y_true: NDArray) -> float:
-    """Find T that minimizes NLL of probs (numerical, simple line search)."""
+def fit_temperature(probs: NDArray, y_true: NDArray, classes: NDArray) -> float:
+    """Find T that minimizes NLL of probs (numerical, simple line search).
+
+    NOTE: probs columns are the COMPRESSED class indices (0..n_classes-1 as
+    sorted by np.unique), NOT the raw label values. Indexing p[..., y_true]
+    with raw labels blows up when the training label set is non-contiguous
+    (e.g. {0,1,2,3,4,11}) — the historical "index 11 is out of bounds for
+    axis 1 with size 6" retrain failure (2026-08-07). Map labels -> columns
+    via `classes` instead.
+    """
     if len(probs) < 5:
         return 1.0
     eps = 1e-9
+    # Raw label -> column index. classes is sorted ascending (np.unique), so
+    # searchsorted gives the exact column for every label present in y_true.
+    col = np.searchsorted(classes, y_true)
     best_T, best_nll = 1.0, float("inf")
     for T in [0.5, 0.7, 0.85, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]:
         logits = np.log(np.clip(probs, eps, 1.0))
@@ -519,7 +530,7 @@ def fit_temperature(probs: NDArray, y_true: NDArray) -> float:
         scaled -= scaled.max(axis=1, keepdims=True)
         e = np.exp(scaled)
         p = e / e.sum(axis=1, keepdims=True)
-        nll = -float(np.log(np.clip(p[np.arange(len(y_true)), y_true], eps, 1.0)).mean())
+        nll = -float(np.log(np.clip(p[np.arange(len(y_true)), col], eps, 1.0)).mean())
         if nll < best_nll:
             best_nll, best_T = nll, T
     return float(best_T)
@@ -726,7 +737,7 @@ class LearnableRouter:
         # Temperature calibration on the same set (cheap surrogate)
         if len(X) >= 20:
             proba = self.offline.predict_proba(X)
-            T = fit_temperature(proba, y)
+            T = fit_temperature(proba, y, self.offline.classes_)
             self.offline.temperature_ = T  # type: ignore[attr-defined]
         self.offline.save(OFFLINE_MODEL_PATH)
 

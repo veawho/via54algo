@@ -244,7 +244,9 @@ class FeedbackStore:
         confusion: Dict[str, Dict[str, int]] = {}
         confusion_real: Dict[str, Dict[str, int]] = {}
         for r in records:
-            by_intent[r["correct"]] = by_intent.get(r["correct"], 0) + 1
+            # 兼容旧 schema (recovery seed 用 query_hash/intent/feedback, 无 correct 字段)
+            intent_label = r.get("correct") or r.get("intent") or "<unknown>"
+            by_intent[intent_label] = by_intent.get(intent_label, 0) + 1
             src = r.get("source", "unknown")
             by_source[src] = by_source.get(src, 0) + 1
             if src not in ("seed", "history_rule"):

@@ -66,8 +66,23 @@ Thumbs.db
 # Backup / migration artifacts
 *.bak
 *.bak.*
+*.bak_*
 *.last-good
 *_last.json
 *_last.md
 okf-migration-backup/
 backups/
+
+# Local assistant / scratch state (NOT source)
+.assistant-*
+.assistant-*/
+.tmp.*
+.tmp-*/
+.venv-test/
+
+# Exploratory experiments / external references (NOT production source)
+experiments/
+
+# Dual-platform scraped docs (raw web snapshots, regenerated on demand)
+docs/llm/dual-platform/raw_html/
+docs/llm/dual-platform/raw_txt/

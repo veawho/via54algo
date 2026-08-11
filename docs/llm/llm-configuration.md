@@ -21,6 +21,7 @@
 9. [CLI 命令清单 / CLI Reference](#9-cli-命令清单--cli-reference)
 10. [三平台差异 / Platform Differences](#10-三平台差异--platform-differences)
 11. [故障排查 / Troubleshooting](#11-故障排查--troubleshooting)
+12. [双平台 AI 工具链集成 / Dual-Platform Integration](#12-双平台-ai-工具链集成--dual-platform-integration)
 
 ---
 
@@ -437,3 +438,73 @@ Service management:
 | `llm use` says `not configured` | no key | run `llm add` first, or pass `--force` |
 | Fallback always lands on sensenova | minimax-cn in cool-down | inspect `provider_health.jsonl`; auto-recovers in 60s |
 | Whole chain fails | global outage / all keys invalid | `journalctl -u algorithm-telegram-bot -n 100` for root cause |
+---
+
+## 12. 双平台 AI 工具链集成 / Dual-Platform Integration
+
+> 🆕 **2026-08-11 集成**: 18 篇双平台原始文档 (6 MiniMax + 12 Zhipu BigModel)
+> 已收编进 `via54algo/docs/llm/dual-platform/`. 本节只列入口, 详见该目录.
+
+### 12.1 入口
+
+```bash
+# 列出本地缓存 (18 文档)
+make dual-platform-list
+
+# 健康检查 (hermes skill + 本地缓存 + 4 个适配器)
+make dual-platform-health
+
+# 增量抓取 (单 URL) / 全量重集成
+make dual-platform-fetch URL="https://docs.bigmodel.cn/cn/guide/tools/batch"
+make dual-platform-integrate
+
+# 烟测
+make dual-platform-test    # 31 个 check
+```
+
+CLI 等价:
+
+```bash
+via54algo dual-platform list
+via54algo dual-platform health
+via54algo dual-platform fetch <url>
+via54algo dual-platform integrate
+via54algo dual-platform ad-hoc zhipu-chat "你好"
+via54algo dual-platform ad-hoc zhipu-parse /path/to/file.pdf --tool lite
+via54algo dual-platform ad-hoc minimax-mcp                          # discover
+via54algo dual-platform ad-hoc minimax-mcp --tool text_to_image \
+       --kv 'prompt=赛博朋克夜景, 16:9'
+```
+
+### 12.2 在 `llm_providers.yaml` 中的两个新 provider
+
+| provider | base_url | models |
+|---|---|---|
+| `zhipu` (智谱 BigModel) | `https://open.bigmodel.cn/api/paas/v4` | glm-5.2, glm-4.7, glm-4-plus, glm-4-flash, cogview-3 |
+| `minimax-global` (MiniMax 海外) | `https://api.minimax.io/anthropic` | MiniMax-M3-global |
+
+> ⚠️ **铁律未破坏**: fallback_chain 仍硬编码 `minimax-cn → sensenova → deepseek`
+> (`pi_pool.py` 中, 不可由 yaml 改). 两个新 provider 仅作为"可启用清单",
+> 用户自由 enable/use, 不影响主链.
+
+### 12.3 算法适配器 (4 个 reference adapter)
+
+```
+algorithm/inference/
+├── dual_platform_skill_loader.py   # hermes skill 加载 (SSOT)
+├── zhipu_chat.py                   # OpenAI-compat 通用对话
+├── zhipu_file_parser.py            # Prime/Expert/Lite 文件解析
+└── minimax_mcp_client.py           # MCP stdio 子进程 wrapper
+```
+
+> 当前状态: **reference adapter** (不在 hot path). 接 router 需要后续评估
+> algorithm_router.py 的 provider_resolution 扩展点.
+
+### 12.4 完整文档索引
+
+主索引: [`dual-platform/README.md`](./dual-platform/README.md) · 
+分类索引: [`dual-platform/INDEX.md`](./dual-platform/INDEX.md) · 
+集成手册: [`dual-platform/INTEGRATED_REFERENCE.md`](./dual-platform/INTEGRATED_REFERENCE.md) (12 章节) · 
+本次集成报告: [`dual-platform/INTEGRATION_REPORT.md`](./dual-platform/INTEGRATION_REPORT.md)
+
+---

@@ -41,6 +41,11 @@ def main(argv=None) -> int:
     sub.add_parser("config-tui", help="[B] 全屏 TUI 表单 (借鉴 hermes schema-driven)")
     sub.add_parser("webui", help="[C] 轻量 Web 配置界面 (借鉴 openclaw Control UI)")
 
+    sp_dp = sub.add_parser("dual-platform",
+                           help="双平台 AI 工具链集成 (MiniMax + Zhipu BigModel)")
+    sp_dp.add_argument("dp_args", nargs=argparse.REMAINDER,
+                       help="透传给 `via54algo dual-platform` 的子命令 (list/health/fetch/integrate/...)")
+
     sp_llm = sub.add_parser("llm", help="LLM provider 配置")
     sp_llm.add_argument("llm_args", nargs=argparse.REMAINDER,
                         help="透传给 `via54algo llm` 的子命令")
@@ -71,6 +76,10 @@ def main(argv=None) -> int:
     if args.subcmd == "webui":
         from algorithm.cli.webui import main as webui_main  # type: ignore
         return webui_main(unknown or [])
+
+    if args.subcmd == "dual-platform":
+        from algorithm.cli.dual_platform import main as dp_main  # type: ignore
+        return dp_main(args.dp_args or unknown)
 
     parser.print_help()
     return 1

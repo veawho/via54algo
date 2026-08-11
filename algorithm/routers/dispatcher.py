@@ -55,6 +55,30 @@ log = logging.getLogger("dispatcher")
 _subprocesses: list[subprocess.Popen] = []
 
 
+# All enabled channels by default; 可通过 VIA54_SINGLE_CHANNEL=telegram 收窄.
+_ALL_CHANNELS = ("telegram", "feishu", "discord")
+
+
+def _parse_single_channel() -> tuple[str, ...]:
+    """Parse VIA54_SINGLE_CHANNEL env → tuple of allowed channel names.
+
+    Examples:
+      VIA54_SINGLE_CHANNEL=telegram        → ("telegram",)
+      VIA54_SINGLE_CHANNEL=telegram,feishu → ("telegram", "feishu")
+      unset / empty                        → _ALL_CHANNELS
+    """
+    raw = os.environ.get("VIA54_SINGLE_CHANNEL", "").strip().lower()
+    if not raw:
+        return _ALL_CHANNELS
+    out = tuple(c.strip() for c in raw.split(",") if c.strip())
+    valid = tuple(c for c in out if c in _ALL_CHANNELS)
+    if not valid:
+        log.warning("VIA54_SINGLE_CHANNEL=%r invalid; falling back to all channels", raw)
+        return _ALL_CHANNELS
+    log.info("VIA54_SINGLE_CHANNEL=%r → restricting to: %s", raw, valid)
+    return valid
+
+
 def _start_metrics_server():
     if not METRICS_ENABLED:
         log.info("metrics.py not available, skipping Prometheus endpoint")
@@ -106,13 +130,16 @@ def main():
     _start_metrics_server()
 
     # 2. Feishu + Discord as subprocesses (they have their own event loops)
-    if os.environ.get("FEISHU_APP_ID") and os.environ.get("FEISHU_APP_SECRET"):
+    # 单通道降级模式 (2026-08-11 加固): VIA54_SINGLE_CHANNEL=telegram / feishu / discord
+    # 只允许指定的那个 channel 启动, 用于灰度切流 / 临时单通道调试.
+    _allowed_channels = _parse_single_channel()
+    if "feishu" in _allowed_channels and os.environ.get("FEISHU_APP_ID") and os.environ.get("FEISHU_APP_SECRET"):
         if os.environ.get("FEISHU_APP_ID", "").startswith("cli_TEST_"):
             log.warning("FEISHU_APP_ID looks like a dummy (cli_TEST_*); skipping real run")
         else:
             _start_channel_subprocess("feishu", str(DEFAULT_CWD / "feishu_adapter.py"))
 
-    if os.environ.get("DISCORD_BOT_TOKEN"):
+    if "discord" in _allowed_channels and os.environ.get("DISCORD_BOT_TOKEN"):
         _start_channel_subprocess("discord", str(DEFAULT_CWD / "discord_adapter.py"))
 
     # 3. Background healthcheck (daemon thread)
@@ -120,7 +147,7 @@ def main():
     t.start()
 
     # 4. Telegram in MAIN thread (must be main thread for run_polling)
-    if os.environ.get("TELEGRAM_BOT_TOKEN"):
+    if "telegram" in _allowed_channels and os.environ.get("TELEGRAM_BOT_TOKEN"):
         from telegram_adapter import main as telegram_main
         log.info("Starting Telegram bot in MAIN thread...")
         # telegram_main() calls app.run_polling() which installs signal handlers

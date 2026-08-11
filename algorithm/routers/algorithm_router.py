@@ -913,9 +913,32 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
         # 原顺序 bug: Fix#3+ 先把 conf 抬到 0.85, 导致下方 <0.55 Rule 兜底永不触发,
         # 确定性命令 (运行 pytest / 翻译这个文档 / 查日志 / 跑 lint) 被 continuation 抢走。
         # 业界 (smista/mem0) 共识: Rule 是确定性高优先级, ML 中低 conf 不应覆盖 Rule。
-        # 阈值对齐 0.6 (与 continuation hijack 同阈), 避免 0.55-0.6 窗口被 hijack 抢走确定性命令。
         fallback_decision = None
-        if ml_decision.confidence < 0.6:
+        # === 2026-08-08 修复: 确定性高置信 Rule (conf>=0.85) 无条件优先于 ML ===
+        # 根因: ML conf 在 0.60-0.85 区间输出错误意图 (跑一遍 lint→test_run,
+        #       翻译这个文档→bulk_lint, 看下 redis 健康→code_review, git status→bulk_lint),
+        #       原兑底只在 ML conf<0.6 时触发, 高 conf ML 抢走确定性命令。
+        # 原则: 显式动作指令 (跑/翻译/检查/看下/git/rename) 由确定性规则层处理,
+        #       ML 的 conf 再高也不应覆盖 conf>=0.85 的显式命令规则。
+        if fallback_decision is None:
+            for rule in RULES:
+                if rule.matches(message) and rule.confidence >= 0.85:
+                    fallback_decision = RoutingDecision(
+                        intent=rule.intent,
+                        confidence=max(rule.confidence, ml_decision.confidence),
+                        pipeline=rule.pipeline,
+                        n_workers=rule.n_workers,
+                        model=rule.model,
+                        timeout_sec=rule.timeout_sec,
+                        reasoning=f"确定性 Rule 优先 over ML: {rule.description} (ML conf={ml_decision.confidence:.2f})",
+                        source=RouteSource.RULE,
+                        specificity=rule.specificity + 100,  # beats raw ML (5000)
+                    )
+                    log.debug("确定性 Rule (conf=%.2f) wins over ML (%.2f): %s",
+                              rule.confidence, ml_decision.confidence, rule.description)
+                    break
+        # === P3 修复 #1 (原逻辑保留): ML 低 conf (<0.6) 时任意 Rule 兑底 ===
+        if fallback_decision is None and ml_decision.confidence < 0.6:
             for rule in RULES:
                 if rule.matches(message):
                     fallback_decision = RoutingDecision(
@@ -932,12 +955,15 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
                     log.debug("P3+: ML low conf (%.2f) < 0.6, Rule '%s' wins (spec=%d)",
                               ml_decision.confidence, rule.description, rule.specificity)
                     break
-        # === Fix #3+: 仅当无确定性 Rule 命中时, 低 conf + 延续信号 + recent_turns → continuation
-        if fallback_decision is None and ml_decision.confidence < 0.6 and ctx.get("recent_turns"):
+        # === 2026-08-08 修复: continuation 信号不再受 ML conf<0.6 限制 ===
+        # 根因: "继续深度自检" (ML=multi_file_edit@0.60/0.78) 是强延续信号,
+        #       原 Fix#3+ 仅在 ML conf<0.6 时触发, 高 conf ML 抢走 continuation。
+        # 原则: 有 recent_turns + 延续信号 + 无确定性 Rule 命中 → continuation 优先。
+        if fallback_decision is None and ctx.get("recent_turns"):
             is_cont, reason, n_compact, n_total = _continuation_signal(message)
             if is_cont:
-                log.debug("Fix #3+: ML low conf (%.2f) + %s → continuation",
-                          ml_decision.confidence, reason)
+                log.debug("continuation signal (%s) wins over ML (%.2f)",
+                          reason, ml_decision.confidence)
                 fallback_decision = RoutingDecision(
                     intent=Intent.CONTINUATION,
                     confidence=0.85,
@@ -945,7 +971,7 @@ def _classify_inner(message: str, context: Optional[Dict] = None) -> RoutingDeci
                     n_workers=1,
                     model=DEFAULT_ROUTE.model,
                     timeout_sec=DEFAULT_ROUTE.timeout_sec,
-                    reasoning=f"Fix #3+: continuation override ({reason}, was ML→{ml_decision.intent.value}@{ml_decision.confidence:.2f})",
+                    reasoning=f"continuation signal wins ({reason}, was ML→{ml_decision.intent.value}@{ml_decision.confidence:.2f})",
                     source=RouteSource.RULE,
                     specificity=6000,
                 )

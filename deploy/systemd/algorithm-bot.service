@@ -1,6 +1,19 @@
 [Unit]
 # Algorithm-Driven Multi-Channel Bot — Telegram/Feishu/Discord
 # 算法驱动多通道 Bot (Telegram / 飞书 / Discord) / 主 dispatcher 入口
+#
+# 占位符 (由 install.sh 在复制时 sed 替换):
+#   __REPO_PATH__   — via54algo 仓库根 (e.g. /home/via54lab/桌面/developments/via54algo)
+#   __VENV_PATH__   — Python venv 路径 (默认 /usr/local/lib/hermes-agent/venv)
+#   __USER__        — 运行用户 (默认 root; 普通用户部署改为 via54lab)
+#   __GROUP__       — 运行组 (默认 root)
+#   __ENV_FILE__    — 环境变量文件路径 (默认 <REPO>/.env)
+#
+# 单通道降级模式 (2026-08-11 增):
+#   若环境变量 VIA54_SINGLE_CHANNEL=telegram, dispatcher 直接只跑
+#   telegram_adapter.main() 而不拉起 feishu/discord 子进程 — 用于
+#   灰度切流 / 临时单通道调试. 由 install.sh --single-channel 设置.
+#
 Description=via54 Algorithm-Driven Multi-Channel Bot (Telegram/Feishu/Discord)
 After=network-online.target redis-server.service
 Wants=network-online.target redis-server.service
@@ -8,21 +21,59 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-WorkingDirectory=/root
-Environment="PATH=/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
-Environment="HERMES_HOME=/root/.hermes"
+User=__USER__
+Group=__GROUP__
+WorkingDirectory=__REPO_PATH__
+
+# === Path & Python venv ===
+Environment="PATH=__REPO_PATH__/.local/bin:__VENV_PATH__/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="VIRTUAL_ENV=__VENV_PATH__"
+# === via54algo 跨平台路径抽象 (2026-08-11 加固) ===
+Environment="VIA54_PROJECT_ROOT=__REPO_PATH__"
+Environment="VIA54_DATA_DIR=__REPO_PATH__/data"
+Environment="VIA54_LOGS_DIR=__REPO_PATH__/logs"
+Environment="VIA54_HERMES_HOME=__REPO_PATH__/.hermes"
 Environment="REDIS_URL=redis://localhost:6379/0"
 
-# 算法主入口: dispatcher.py (启动 Telegram / Feishu / Discord 三个 loop)
-ExecStart=/usr/local/lib/hermes-agent/venv/bin/python /root/dispatcher.py
+# === Optional: env file (含 TELEGRAM_BOT_TOKEN / *_API_KEY 等) ===
+# 如果 <ENV_FILE> 存在, 由 systemd 读入 Environment (覆盖此处同名 env).
+# 缺省时静默跳过 — install.sh 会保证文件存在 + chmod 600.
+EnvironmentFile=-__ENV_FILE__
+
+# === Algorithm 主入口: dispatcher.py (启动 Telegram / Feishu / Discord 三 loop) ===
+# 注意: dispatcher.py 在 algorithm/routers/dispatcher.py. 老 unit 模板曾硬编码
+# /root/dispatcher.py (靠手工 symlink 兜底), 全新机器 install 会立刻挂. 改用
+# 绝对路径 + 通过 VIA54_PROJECT_ROOT 让 dispatcher 自己 bootstrap sys.path.
+ExecStart=__VENV_PATH__/bin/python __REPO_PATH__/algorithm/routers/dispatcher.py
+
 Restart=on-failure
 RestartSec=10s
+RestartSteps=5
+RestartMaxDelaySec=2min
 StandardOutput=journal
 StandardError=journal
 
-# 资源上限 (4G 内存 / 500 tasks, 与 v1.0 相同)
-MemoryMax=4G
+# === 资源上限 ===
+MemoryMax=7G
+MemoryHigh=6G
 TasksMax=500
+
+# === OOM 防护 (2026-08-11 同步 host 实配) ===
+OOMPolicy=stop
+OOMScoreAdjust=900
+
+# === Sandbox ===
+# ProtectSystem=full + ReadWritePaths 让 /root / repo / logs / data 可写, 其余只读.
+# ProtectHome removed 2026-08-02: telegram_state sqlite DB 在 $REPO/data 下.
+ProtectSystem=full
+ReadWritePaths=__REPO_PATH__ /tmp /var/tmp /var/log/algorithm-bot
+NoNewPrivileges=true
+PrivateTmp=true
+
+# === Friendly shutdown ===
+TimeoutStopSec=30s
+KillMode=mixed
+KillSignal=SIGTERM
 
 [Install]
 WantedBy=default.target

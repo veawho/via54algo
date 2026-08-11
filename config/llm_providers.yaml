@@ -1,6 +1,12 @@
 # =============================================================================
 # via54algo LLM Provider Registry
 # =============================================================================
+# Changelog (最新):
+#   - 2026-08-11: 新增 `zhipu` provider (Zhipu BigModel docs.bigmodel.cn 官方
+#     OpenAI-兼容 REST, base_url=https://open.bigmodel.cn/api/paas/v4).
+#     原 `glm` 保留作为 z.ai 别名, 兼容存量配置.
+#   - 2026-08-11: 新增 `minimax-global` provider (海外 api.minimax.io,
+#     供海外部署或国际流量用).
 # 本文件是算法单一事实来源 (Single Source of Truth) for LLM provider metadata.
 # 它是从 ~/.hermes/.env 的 30+ provider 模板 + ~/.hermes/config.yaml 的
 # model.default/provider 抽出来的统一清单, 适配 via54algo 的 Python 进程模型.
@@ -84,6 +90,26 @@ providers:
       - id: MiniMax-Text-01
         label: "MiniMax-Text-01 (legacy)"
         deprecated: true
+
+  - name: minimax-global
+    display_name: "MiniMax-Global (海外, Anthropic-compatible)"
+    type: anthropic_compat
+    base_url_env: MINIMAX_GLOBAL_BASE_URL
+    base_url_default: "https://api.minimax.io/anthropic"
+    api_key_env: MINIMAX_GLOBAL_API_KEY
+    api_key_help: "在 https://api.minimax.io 注册并生成 (海外 deployment)"
+    enabled: false
+    priority: 100
+    region: global
+    family: minimax
+    notes: |
+      海外版 MiniMax, base_url=api.minimax.io. 默认未启用; 部署在境外
+      或需要海外出口流量时配 MINIMAX_GLOBAL_API_KEY 即生效.
+      本 provider 是与 `minimax-cn` 平级的镜像 (不是 fallback),
+      切换时用 `via54algo llm use minimax-global MiniMax-M3` 重启.
+    models:
+      - id: MiniMax-M3-global
+        label: "MiniMax-M3 (global endpoint)"
 
   - name: sensenova
     display_name: "SenseNova (商汤日日新, OpenAI-compatible)"
@@ -216,7 +242,7 @@ providers:
 
   # ============== CN VENDORS ==============
   - name: glm
-    display_name: "z.ai / 智谱 GLM"
+    display_name: "z.ai / 智谱 GLM (z.ai endpoint, legacy)"
     type: openai_compat
     base_url_env: GLM_BASE_URL
     base_url_default: "https://api.z.ai/api/paas/v4"
@@ -226,11 +252,56 @@ providers:
     priority: 100
     region: cn
     family: openai_compat
+    notes: |
+      智谱 z.ai (海外/官方)的 endpoint. 如需使用智谱 BigModel 中文文档站
+      (docs.bigmodel.cn) 上的最新模型 (glm-5.2/4.7-flash/batch 等)
+      请用 `zhipu` provider. 本 entry 保留以兼容存量 GLM_API_KEY.
     models:
       - id: glm-4.6
         label: "GLM-4.6"
       - id: glm-4-plus
         label: "GLM-4-Plus"
+
+  # ============== ZHIPU BIGMODEL (智谱 BigModel 官方平台) ==============
+  # 2026-08-11 集成: docs.bigmodel.cn 平台的全部能力.
+  # 与 z.ai (上面的 glm) 不同, 这是智谱 BigModel 中文文档站的官方 endpoint,
+  # 支持 GLM-5.2 / GLM-4.7 / CogView-3 / Embedding-3-pro / 上下文增强 / Batch.
+  - name: zhipu
+    display_name: "Zhipu BigModel (智谱 AI 开放平台, OpenAI-compatible)"
+    type: openai_compat
+    base_url_env: ZHIPU_BASE_URL
+    base_url_default: "https://open.bigmodel.cn/api/paas/v4"
+    api_key_env: ZHIPU_API_KEY
+    api_key_help: "https://open.bigmodel.cn/usercenter/apikeys (实名后免费送 token)"
+    enabled: false
+    priority: 100
+    region: cn
+    family: openai_compat
+    notes: |
+      智谱 BigModel 中文官方文档站 (docs.bigmodel.cn) 的 OpenAI-兼容 REST.
+      与 glm (z.ai) 不互通. 启用后可用:
+        - chat (glm-5.2 / glm-4.7 / glm-4-flash)
+        - cogview-3 (文生图)
+        - 文件解析 (Prime/Expert/Lite)  → 走专用 endpoint (见 zhipu_file_parser.py)
+        - OCR (zhipu-ocr)               → 专用 endpoint
+        - Batch API (-50% 价格)         → 专用 endpoint
+        - Web Search (3 档)             → 专用 endpoint
+        - 知识库 (4 版本 + 上下文增强)   → 专用 endpoint
+      本 entry 仅暴露聊天模型; 工具类 API 走 algorithm/inference/zhipu_*.py.
+      配套 SDK: `zai-sdk` (pip install zai-sdk) 新版本 /
+                 `zhipuai` 旧版. 适配器见 algorithm/inference/zhipu_chat.py.
+    models:
+      - id: glm-5.2
+        label: "GLM-5.2 (最新主推, 推荐)"
+        is_default: true
+      - id: glm-4.7
+        label: "GLM-4.7 (在线服务首选)"
+      - id: glm-4-plus
+        label: "GLM-4-Plus"
+      - id: glm-4-flash
+        label: "GLM-4-Flash (Batch API 免费)"
+      - id: cogview-3
+        label: "CogView-3 (文生图)"
 
   - name: kimi
     display_name: "Kimi / Moonshot (月之暗面)"

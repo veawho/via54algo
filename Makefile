@@ -50,7 +50,7 @@ else
     endif
 endif
 
-.PHONY: help install dev up down restart status logs test test-quick watchdog openclaw clean distclean platform llm-list llm-chain llm-use llm-test llm-health llm-add llm-registry llm-doctor cfg-show cfg-wizard cfg-tui webui
+.PHONY: help install dev up down restart status logs test test-quick watchdog openclaw clean distclean platform llm-list llm-chain llm-use llm-test llm-health llm-add llm-registry llm-doctor cfg-show cfg-wizard cfg-tui webui dual-platform-list dual-platform-health dual-platform-fetch dual-platform-integrate dual-platform-test
 
 help:
 	@echo "via54algo — make targets (detected OS: $(HOST_OS))"
@@ -82,6 +82,13 @@ help:
 	@echo "  make cfg-wizard SEC=llm          [A] 引导式 CLI 向导 (类似 openclaw configure)"
 	@echo "  make cfg-tui                     [B] 全屏 TUI 表单 (类似 hermes schema-driven)"
 	@echo "  make webui [PORT=8765] [HOST=127.0.0.1]  [C] Web UI (默认 127.0.0.1:8765)"
+	@echo ""
+	@echo "双平台 AI 工具链 (MiniMax + Zhipu BigModel):"
+	@echo "  make dual-platform-list          列出 18 篇抓取文档"
+	@echo "  make dual-platform-health        hermes skill + 本地缓存 + 适配器健康"
+	@echo "  make dual-platform-fetch [URL=…] 单 URL 增量抓取 (无 URL=全量重集成)"
+	@echo "  make dual-platform-integrate     从 raw_txt/ 重生成 INTEGRATED_REFERENCE.md"
+	@echo "  make dual-platform-test          pytest 烟测"
 
 # ── OS-specific install / service control ────────────────────────────────
 
@@ -299,3 +306,27 @@ webui:
 	@if [ ! -x "$(PY)" ] && [ ! -f "$(PY)" ]; then echo "venv missing; run: make install"; exit 1; fi
 	@HP_ARGS=""; if [ -n "$(PORT)" ]; then HP_ARGS="$$HP_ARGS --port $(PORT)"; fi; if [ -n "$(HOST)" ]; then HP_ARGS="$$HP_ARGS --host $(HOST)"; fi; \
 	$(PY) -m algorithm.cli webui $$HP_ARGS
+
+# ── 双平台 AI 工具链 (MiniMax + Zhipu BigModel, 2026-08-11 集成) ────────
+
+dual-platform-list:
+	@if [ ! -x "$(PY)" ] && [ ! -f "$(PY)" ]; then echo "venv missing; run: make install"; exit 1; fi
+	$(PY) -m algorithm.cli dual-platform list
+
+dual-platform-health:
+	@if [ ! -x "$(PY)" ] && [ ! -f "$(PY)" ]; then echo "venv missing; run: make install"; exit 1; fi
+	$(PY) -m algorithm.cli dual-platform health
+
+dual-platform-fetch:
+	@if [ ! -x "$(PY)" ] && [ ! -f "$(PY)" ]; then echo "venv missing; run: make install"; exit 1; fi
+	@if [ -n "$(URL)" ]; then $(PY) -m algorithm.cli dual-platform fetch $(URL); else $(PY) -m algorithm.cli dual-platform integrate; fi
+
+dual-platform-integrate:
+	@if [ ! -x "$(PY)" ] && [ ! -f "$(PY)" ]; then echo "venv missing; run: make install"; exit 1; fi
+	$(PY) -m algorithm.cli dual-platform integrate
+
+dual-platform-test:
+	@if [ ! -x "$(PY)" ] && [ ! -f "$(PY)" ]; then echo "venv missing; run: make install"; exit 1; fi
+	@if [ -f .venv-test/bin/python ]; then VENV=.venv-test/bin/python; else VENV=python3; fi; \
+	echo "# using $$VENV"; \
+	$$VENV tests/dual_platform/run_smoke.py
