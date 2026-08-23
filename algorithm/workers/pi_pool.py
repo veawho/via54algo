@@ -331,6 +331,20 @@ def _run_pi_rpc_once(
             return None
         return None
 
+    # ── 跨平台非阻塞管道读取 (Windows select 限制解决) ──
+    use_queue = (os.name == 'nt')
+    q: Optional[Any] = None
+    if use_queue:
+        import queue
+        q = queue.Queue()
+        def read_pipe(stream, out_q):
+            for l in iter(stream.readline, ''):
+                out_q.put(l)
+            out_q.put(None)
+        t = threading.Thread(target=read_pipe, args=(proc.stdout, q))
+        t.daemon = True
+        t.start()
+
     while True:
         if shutdown_requested():
             error = "Pi worker cancelled: service is shutting down"
@@ -350,38 +364,71 @@ def _run_pi_rpc_once(
             for line in remaining.splitlines():
                 consume_line(line, time.time())
             break
-        r, _, _ = select.select([proc.stdout], [], [], 0.5)
-        now = time.time()
-        if r:
-            line = proc.stdout.readline()
-            if not line:
-                if proc.poll() is not None:
+
+        if use_queue and q is not None:
+            try:
+                line = q.get(timeout=0.5)
+                now = time.time()
+                if line is None:
                     break
-                continue
-            terminal_event = consume_line(line, now)
-            if terminal_event:
-                break
+                terminal_event = consume_line(line, now)
+                if terminal_event:
+                    break
+            except queue.Empty:
+                now = time.time()
+                idle = now - last_event_at
+                if idle > idle_timeout_sec:
+                    error = (
+                        f"idle timeout after {idle:.1f}s without worker events "
+                        f"(elapsed={now - start:.1f}s, events={events_count}, "
+                        f"output_chars={len(final)})"
+                    )
+                    error_kind = "idle"
+                    break
+                if on_progress and (now - last_heartbeat) >= heartbeat_sec:
+                    try:
+                        on_progress("heartbeat", {
+                            "elapsed": now - start,
+                            "events": events_count,
+                            "bytes": len(final),
+                            "idle": idle,
+                        })
+                    except Exception:
+                        pass
+                    last_heartbeat = now
         else:
-            idle = now - last_event_at
-            if idle > idle_timeout_sec:
-                error = (
-                    f"idle timeout after {idle:.1f}s without worker events "
-                    f"(elapsed={now - start:.1f}s, events={events_count}, "
-                    f"output_chars={len(final)})"
-                )
-                error_kind = "idle"
-                break
-            if on_progress and (now - last_heartbeat) >= heartbeat_sec:
-                try:
-                    on_progress("heartbeat", {
-                        "elapsed": now - start,
-                        "events": events_count,
-                        "bytes": len(final),
-                        "idle": idle,
-                    })
-                except Exception:
-                    pass
-                last_heartbeat = now
+            r, _, _ = select.select([proc.stdout], [], [], 0.5)
+            now = time.time()
+            if r:
+                line = proc.stdout.readline()
+                if not line:
+                    if proc.poll() is not None:
+                        break
+                    continue
+                terminal_event = consume_line(line, now)
+                if terminal_event:
+                    break
+            else:
+                idle = now - last_event_at
+                if idle > idle_timeout_sec:
+                    error = (
+                        f"idle timeout after {idle:.1f}s without worker events "
+                        f"(elapsed={now - start:.1f}s, events={events_count}, "
+                        f"output_chars={len(final)})"
+                    )
+                    error_kind = "idle"
+                    break
+                if on_progress and (now - last_heartbeat) >= heartbeat_sec:
+                    try:
+                        on_progress("heartbeat", {
+                            "elapsed": now - start,
+                            "events": events_count,
+                            "bytes": len(final),
+                            "idle": idle,
+                        })
+                    except Exception:
+                        pass
+                    last_heartbeat = now
 
     _unregister_worker(proc)
     try:

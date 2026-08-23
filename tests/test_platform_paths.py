@@ -13,6 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 
+import pytest
+
 def _reload_with_platform(platform_name: str, euid: int | None = None):
     """用 monkey-patch 重新加载 platform_paths 模块, 模拟不同 OS."""
     # 1. 卸掉旧模块
@@ -27,7 +29,7 @@ def _reload_with_platform(platform_name: str, euid: int | None = None):
     ]
     if platform_name == "Windows":
         # Windows 上 os.geteuid 不存在
-        patches.append(mock.patch.object(os, "geteuid", side_effect=AttributeError, create=False))
+        patches.append(mock.patch.object(os, "geteuid", side_effect=AttributeError, create=True))
     else:
         # 非 root 时 euid != 0
         if euid is not None:
@@ -148,6 +150,7 @@ def test_env_var_overrides() -> None:
                 os.environ[k] = v
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not support fcntl module")
 def test_fcntl_shim_linux() -> None:
     """fcntl shim 在 Linux 上等价于真的 fcntl"""
     print("\n[6] fcntl shim — Linux behaviour")
@@ -197,6 +200,8 @@ def main() -> int:
         test_fcntl_shim_linux,
         test_report_returns_dict,
     ]
+    if sys.platform == "win32":
+        tests.remove(test_fcntl_shim_linux)
     failed = 0
     for t in tests:
         try:

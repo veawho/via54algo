@@ -20,6 +20,7 @@ _REPO_ROOT = _HERE.parent.parent
 
 
 def main(argv=None) -> int:
+    # 初始化顶层 ArgumentParser (Initialize top-level ArgumentParser)
     parser = argparse.ArgumentParser(
         prog="via54algo",
         description="via54algo CLI — 顶层命令入口 (algorithm 子系统)",
@@ -31,16 +32,19 @@ def main(argv=None) -> int:
     if argv is None:
         argv = sys.argv[1:]
 
+    # 如果有 --repo-root 参数，打印仓库根目录路径并退出 (Print repo root and exit)
     if "--repo-root" in argv:
         print(_REPO_ROOT)
         return 0
 
+    # 注册各个子命令解析器 (Register parser for each subcommand)
     sub.add_parser("version", help="print version")
     sub.add_parser("doctor", help="system health check (llm / redis / pi / telegram)")
     sub.add_parser("configure", help="[A] 引导式 CLI 配置向导 (借鉴 openclaw)")
     sub.add_parser("config-tui", help="[B] 全屏 TUI 表单 (借鉴 hermes schema-driven)")
     sub.add_parser("webui", help="[C] 轻量 Web 配置界面 (借鉴 openclaw Control UI)")
 
+    # 双平台（MiniMax 与 Zhipu BigModel）集成子命令 (Dual-platform integration subcommand)
     sp_dp = sub.add_parser("dual-platform",
                            help="双平台 AI 工具链集成 (MiniMax + Zhipu BigModel)")
     sp_dp.add_argument("dp_args", nargs=argparse.REMAINDER,
