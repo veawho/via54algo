@@ -2,8 +2,12 @@ import sys
 import os
 from unittest.mock import MagicMock
 
-# 1. 动态 Mock 生产特有模块 trace_writer，避免在开发环境下导入失败
-if "trace_writer" not in sys.modules:
+# 1. 尝试导入生产的 trace_writer，如果导入失败才进行 Mock
+try:
+    if "/root" not in sys.path:
+        sys.path.insert(0, "/root")
+    import trace_writer
+except ImportError:
     mock_tw = MagicMock()
     class MockTraceWriter:
         def __init__(self, path=None, enabled=True, **kwargs):
@@ -17,10 +21,15 @@ if "trace_writer" not in sys.modules:
     mock_tw.get_trace_writer = lambda: MockTraceWriter()
     sys.modules["trace_writer"] = mock_tw
 
-# 2. 动态 Mock 生产特有模块 real_user_coverage
-if "real_user_coverage" not in sys.modules:
+# 2. 尝试导入生产的 real_user_coverage，如果导入失败才进行 Mock
+try:
+    if "/root/scripts" not in sys.path:
+        sys.path.insert(0, "/root/scripts")
+    import real_user_coverage
+except ImportError:
     mock_ruc = MagicMock()
     sys.modules["real_user_coverage"] = mock_ruc
+
 
 # 3. 在非生产环境下自动排除集成验收测试、压力测试与多进程并发测试
 def pytest_ignore_collect(collection_path, config):
@@ -58,3 +67,11 @@ def pytest_ignore_collect(collection_path, config):
         if any(pat in filename for pat in ignored_patterns):
             return True
     return False
+
+import pytest
+from pathlib import Path
+
+@pytest.fixture
+def tmp(tmp_path):
+    return tmp_path
+

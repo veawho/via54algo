@@ -3,6 +3,8 @@
 import sys
 sys.path.insert(0, "/root")
 import pi_pool
+_orig_run_once = pi_pool._run_pi_rpc_once
+
 
 # --- monkeypatch: record calls, simulate failures per scenario ---
 calls = []
@@ -75,3 +77,5 @@ assert not r.error and len(calls) == 2 and calls[1] == ("minimax-cn", "MiniMax-M
 print("S5 NOTE: expected model is", "MiniMax-M3" if len(calls) == 2 else r.model)
 
 print("\nALL SCENARIOS PASSED")
+pi_pool._run_pi_rpc_once = _orig_run_once
+

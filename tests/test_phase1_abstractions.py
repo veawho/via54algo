@@ -150,10 +150,12 @@ def test_agent_loop():
 def test_h1_knn_cache():
     header("Test 4: H1 fix — _knn_get_deps caches sys.path & imports")
     import algorithm_router as ar
+    ar._KNN_DEPS = None
 
     # Pre-condition: _KNN_DEPS is None initially
     assert ar._KNN_DEPS is None, f"_KNN_DEPS should start None, got {ar._KNN_DEPS}"
     print(f"{PASS} _KNN_DEPS initialised to None (lazy)")
+
 
     # First call populates cache
     deps1 = ar._knn_get_deps()

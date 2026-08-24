@@ -25,6 +25,9 @@ def test(name, msg, expected_intent, expected_pipeline, min_conf=0.5):
         print(f"   EXPECTED: {expected_intent}")
     return d.intent.value == expected_intent
 
+test.__test__ = False
+
+
 
 def main():
     print("=" * 80)

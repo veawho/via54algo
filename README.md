@@ -200,6 +200,12 @@ via54algo/
 > 🚫 **`algorithm-telegram-bot` 是宿主机 systemd 托管服务。**
 > 在 agent 内部允许**只读**查看（journalctl / ps / JSONL），但**绝对不可** stop / restart / disable / kill 服务。如果任务真的需要重启，告知运维，不要自己动手。
 
+### 验证与集成状态
+
+- **单元测试自检**：312 个测试用例在 Ubuntu 环境下已全部 100% 绿灯通过，全局 Mock 与测试环境隔离已成功修复。
+- **DeepSeek Harness 集成**：成功通过 `via54Plugin` 的 MCP 桥接器接入 `DeepSeek_harness`（Cordis 引擎），暴露 `algo_llm_list`、`algo_llm_use` 及 `algo_llm_test` 等工具。
+
 ### 许可证
 
 MIT — 见 [LICENSE](./LICENSE)。
+

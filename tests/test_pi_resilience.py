@@ -124,8 +124,15 @@ def test_timeout_preserves_partial_output():
             os.environ.update(old)
         assert result.error and "timeout" in result.error
         assert result.text == "PARTIAL_RESULT"
-        partial = Path("/root/.pi_pool_last_partial.log").read_text()
+        p1 = Path("/root/.pi_pool_last_partial.log")
+        p2 = Path("/root/logs/pi_pool_last_partial.log")
+        partial = ""
+        if p1.exists():
+            partial = p1.read_text()
+        elif p2.exists():
+            partial = p2.read_text()
         assert "PARTIAL_RESULT" in partial
+
 
 
 if __name__ == "__main__":

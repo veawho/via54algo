@@ -11,7 +11,9 @@ the bot returned the raw error, interrupting user execution.
 import sys
 sys.path.insert(0, "/root")
 import pi_pool
+_orig_run_once = pi_pool._run_pi_rpc_once
 import provider_health as ph
+
 
 
 # --- unit-test the classification function directly ---
@@ -132,3 +134,4 @@ assert r.error, "expected timeout error to be surfaced"
 assert len(calls) == 1, f"timeout must NOT trigger fallback, got {len(calls)} calls"
 
 print("\nALL BILLING-FALLBACK TESTS PASSED")
+pi_pool._run_pi_rpc_once = _orig_run_once
