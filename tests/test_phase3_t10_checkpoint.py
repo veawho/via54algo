@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "algorithm" / "storage"))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from checkpoint_store import CheckpointStore, get_checkpoint_store
@@ -33,7 +35,7 @@ class _TestState:
 
 def test_basic_roundtrip():
     """save → load returns matching state list."""
-    db = "/tmp/test-cp-roundtrip.db"
+    db = str(Path(tempfile.gettempdir()) / "test-cp-roundtrip.db")
     Path(db).unlink(missing_ok=True)
     cs = CheckpointStore(db_path=db, max_turns=10)
     for i in range(3):
@@ -49,7 +51,7 @@ def test_basic_roundtrip():
 
 def test_load_last_returns_highest_turn():
     """load_last returns the highest turn, not the first."""
-    db = "/tmp/test-cp-last.db"
+    db = str(Path(tempfile.gettempdir()) / "test-cp-last.db")
     Path(db).unlink(missing_ok=True)
     cs = CheckpointStore(db_path=db, max_turns=10)
     # save out of order to test ordering robustness
@@ -66,7 +68,7 @@ def test_load_last_returns_highest_turn():
 
 def test_prune_keeps_latest_n():
     """With max_turns=5, saving 10 should prune to 5."""
-    db = "/tmp/test-cp-prune.db"
+    db = str(Path(tempfile.gettempdir()) / "test-cp-prune.db")
     Path(db).unlink(missing_ok=True)
     cs = CheckpointStore(db_path=db, max_turns=5)
     for i in range(10):
@@ -83,7 +85,7 @@ def test_prune_keeps_latest_n():
 
 def test_list_runs_aggregates_by_run_id():
     """list_runs returns one row per distinct run_id with turn count."""
-    db = "/tmp/test-cp-listruns.db"
+    db = str(Path(tempfile.gettempdir()) / "test-cp-listruns.db")
     Path(db).unlink(missing_ok=True)
     cs = CheckpointStore(db_path=db, max_turns=100)
     cs.save(_TestState(run_id="alice", turn=0))
@@ -102,7 +104,7 @@ def test_list_runs_aggregates_by_run_id():
 
 def test_cross_process_visibility():
     """A second store instance sees writes from the first (same DB)."""
-    db = "/tmp/test-cp-cross.db"
+    db = str(Path(tempfile.gettempdir()) / "test-cp-cross.db")
     Path(db).unlink(missing_ok=True)
     cs1 = CheckpointStore(db_path=db, max_turns=10)
     cs2 = CheckpointStore(db_path=db, max_turns=10)
@@ -119,7 +121,7 @@ def test_cross_process_visibility():
 
 def test_best_effort_no_raise():
     """save with a bad payload should NOT raise — best-effort guarantee."""
-    db = "/tmp/test-cp-besteffort.db"
+    db = str(Path(tempfile.gettempdir()) / "test-cp-besteffort.db")
     Path(db).unlink(missing_ok=True)
     cs = CheckpointStore(db_path=db, max_turns=10)
     # pass an object that is not dataclass-serializable
@@ -153,7 +155,7 @@ def test_singleton_accessor():
 
 def test_crash_recovery_workflow():
     """Simulate worker crash mid-loop: new store picks up from load_last."""
-    db = "/tmp/test-cp-crash.db"
+    db = str(Path(tempfile.gettempdir()) / "test-cp-crash.db")
     Path(db).unlink(missing_ok=True)
     # Worker 1: runs turns 0-2, then "crashes" (process exits)
     worker1 = CheckpointStore(db_path=db, max_turns=10)
