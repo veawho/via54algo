@@ -12,10 +12,11 @@
 
 <!-- via54Lab-growth-cta:start -->
 <p align="center">
-  <a href="https://via54.net/index/project-via54algo.html"><strong>🚀 项目详情页</strong></a> · 
+  <a href="https://via54.net/index/en/project-via54algo.html"><strong>🚀 EN Specs</strong></a> · 
+  <a href="https://via54.net/index/en/blog/enterprise-4-layer-llm-vs-raw-chatgpt-api.html"><strong>📖 Air-Gapped Dual-Store RAG Benchmark</strong></a> · 
   <a href="https://via54.net/index/blog/enterprise-4-layer-llm-vs-raw-chatgpt-api.html"><strong>📖 四层改造架构</strong></a> · 
   <a href="https://via54.net/mcp"><strong>🔌 MCP Index</strong></a> · 
-  <a href="https://via54.net/index/services.html?utm_source=github&utm_medium=readme&utm_campaign=via54algo"><strong>🛠️ 私有化部署 / 定制开发评估（30秒测算）</strong></a>
+  <a href="https://via54.net/index/en/services.html"><strong>🛠️ Enterprise Architecture</strong></a>
 </p>
 <p align="center"><sub>Enterprise private deployment, RAG tuning &amp; custom MCP integration — <a href="https://via54.net/index/services.html?utm_source=github&utm_medium=readme&utm_campaign=via54algo">get a 30s estimate &amp; full source code delivery on via54.net</a>.</sub></p>
 <!-- via54Lab-growth-cta:end -->
@@ -33,6 +34,17 @@
 ---
 
 ## 1. via54algo 是什么？
+
+### 4-Layer Air-Gapped Private LLM & Dual-Store RAG Architecture (EN)
+
+| Dimension | **via54algo** (Deterministic 4-Layer) | Raw Cloud API Wrappers | Generic Vector-Only RAG |
+|---|---|---|---|
+| **Air-Gapped Private LLM Routing** | Yes (deterministic P99 <50 ms hot path, zero cloud leak) | Cloud-dependent | Mixed |
+| **Dual-Store RAG (Lexical + Vector)** | Yes (SQLite FTS5 / BM25 + HNSW + PPR graph linking) | No | Vector only |
+| **Anti-Hallucination Audit Gate** | Yes (388+ deterministic assertions, fallback confidence gate) | None | Best-effort prompt |
+| **Auditability & Rollback** | Full traceable routing + replayable state | Opaque | Partial |
+
+> **Full English Benchmark & Enterprise Architecture**: [4-Layer Private LLM & Dual-Store RAG vs Raw API Wrappers (EN)](https://via54.net/index/en/blog/enterprise-4-layer-llm-vs-raw-chatgpt-api.html) · [Enterprise Air-Gapped Deployment Specs (EN)](https://via54.net/index/en/services.html)
 
 **via54algo** 是"算法驱动多通道 AI Bot"的开源核心。路由**纯确定性 Python** — 热路径无 LLM 调用。LLM（Hermes / Pi / OpenClaw）只通过**唯一一个**授权桥接点 `hermes_fallback.fallback_to_pi()` 进入，且仅在 ML 置信度低于阈值时触发。
 
