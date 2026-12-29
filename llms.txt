@@ -1,0 +1,38 @@
+# via54algo
+
+> 气隙环境下的私有 LLM 路由与双存储 RAG（词法 + 向量 + 图链接），带确定性反幻觉审计闸门。
+
+## 核心文档
+- [README.md](README.md)：架构对比、四层说明与运维命令
+- [README_EN.md](README_EN.md)：English version
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：架构详解
+- [docs/ALGORITHM_ROUTER.md](docs/ALGORITHM_ROUTER.md)：算法路由
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)：部署
+- [docs/HERMES_INTEGRATION.md](docs/HERMES_INTEGRATION.md)：Hermes 集成
+- [docs/OPENCLAW_INTEGRATION.md](docs/OPENCLAW_INTEGRATION.md)：OpenClaw 集成
+- [docs/README.md](docs/README.md)：文档索引
+- `docs/llm/`：模型相关文档
+- [CHANGELOG.md](CHANGELOG.md)：版本变更
+- [CONTRIBUTING.md](CONTRIBUTING.md)：贡献指南
+- [SECURITY.md](SECURITY.md)：安全策略
+- [CLAUDE.md](CLAUDE.md)：仓库工程约定
+
+## 关键文件路径
+- `algorithm/`：核心算法
+- `config/`：配置
+- `deploy/`：部署资产
+- `ops/`：运维脚本
+- `tests/`：测试
+- `Makefile`：跨平台一键入口（install / dev / up / down / restart / status / logs / test / test-quick / watchdog / clean / distclean / platform）
+- `install.sh` / `install.ps1` / `install_macos.sh`：三平台安装脚本
+- `Dockerfile.algo` / `docker-compose.yml`：容器化
+- `.env.example` / `requirements.txt`：环境与依赖
+- `assets/`：图标与展示资源
+
+## 命令
+```bash
+make install     # 全量安装：venv + .env + 服务管理器
+make up          # 启动服务
+make status      # 服务状态与近期日志
+make test        # master_acceptance 自测
+```

@@ -1,3 +1,25 @@
+<!-- via54-gh-hero:start -->
+# via54algo
+
+> 气隙环境里的私有 LLM 路由 + 双存储 RAG——能用规则秒回的绝不让大模型瞎猜，云端一步都碰不到你的数据。
+
+**核心能力**
+
+- 确定性 4 层路由：热路径 P99 < 50 ms，零云端泄露
+- 双存储 RAG：SQLite FTS5 / BM25 词法 + HNSW 向量 + PPR 图链接，词法与语义各管一半
+- 反幻觉审计闸门：388+ 条确定性断言，置信度不足即回退，不出结论
+- 跨平台一键运维：`make install / up / status / test`，Linux、macOS、Windows（Git Bash / WSL）同一套入口
+
+**快速开始**
+
+```bash
+make install     # 建 venv、写 .env、装服务
+make test        # 跑 master_acceptance 自测
+```
+
+文档索引：[llms.txt](./llms.txt) · 完整说明见下方原有章节。
+<!-- via54-gh-hero:end -->
+
 <!-- via54Lab-brand-header:start -->
 <div align="center">
   <img src="./assets/via54-icon-128.png?v=70" alt="via54algo" width="64" height="64" />
@@ -29,7 +51,6 @@
 
 <div align="center">
 
-# via54algo
 
 > **🌐 Language**: [🇨🇳 中文](#) (current) | [🇺🇸 English](./README_EN.md)
 >
